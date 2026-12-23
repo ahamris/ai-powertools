@@ -1,6 +1,6 @@
 # AI PowerTools
 
-**Your personal Human & Machine workspace.** One place to work with your tools, data and AI. The current native beta brings chat, bots, calendar, tasks, notes, voice memos and system tools together in an edge panel. The destination is a full workspace where you can ask for real, editable deliverables — not merely advice. Local-first by design: no mandatory account, no server of ours, no analytics.
+**Where human and AI work as one.** One place to work with your tools, data and AI. The current native beta brings chat, bots, calendar, tasks, notes, voice memos and system tools together in an edge panel. The destination is a full workspace where you can ask for real, editable deliverables — not merely advice. Local-first by design: no mandatory account, no server of ours, no analytics.
 
 > Runs on **macOS 14 or later** today. Windows and Linux are on the [roadmap](#roadmap), not available yet.
 
@@ -51,6 +51,8 @@ Then:
 - **Engine** (`engine/`): a small Rust program on the [Laravel AI SDK for Rust](https://laravel.com/rust/docs). It keeps the conversations, runs the tools and guards the permissions. It talks to the app over stdin/stdout, opens no port and runs only while the app does.
 
 ## Roadmap (not shipped)
+
+Quick to market: stabilize the existing beta and ship small independently usable blocks. No complete workspace rewrite is required before the first verified release.
 
 - Stabilize storage, upgrade permissions and AI quality.
 - Full desktop workspace, with the edge panel as optional quick access.
