@@ -23,6 +23,10 @@ impl Db {
             Err(x) if x.kind() == std::io::ErrorKind::AlreadyExists => {}
             Err(x) => return Err(storage_error("create database", &path, x)),
         }
+        let meta = fs::symlink_metadata(&path).map_err(|x| storage_error("inspect database", &path, x))?;
+        if !meta.is_file() {
+            return Err(storage_error("open database", &path, "expected a regular file"));
+        }
         fs::set_permissions(&path, fs::Permissions::from_mode(0o600))
             .map_err(|x| storage_error("protect database", &path, x))?;
         let c = Connection::open(&path).map_err(|x| storage_error("open database", &path, x))?;
