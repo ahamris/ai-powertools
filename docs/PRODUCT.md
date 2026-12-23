@@ -4,6 +4,8 @@ Status: product direction, not a feature announcement. Current repository/produc
 
 ## Promise
 
+**Where human and AI work as one.**
+
 One place to do your work. Your data, your models, your tools, your results.
 
 This is not a sidekick that primarily sits beside another app. It is the user's primary desktop workspace; the existing edge panel becomes an optional quick-access surface. Work independently of AI when desired, and ask AI to actually do work inside the workspace. A chat answer is not a substitute for a requested deliverable.
@@ -22,6 +24,10 @@ This is not a sidekick that primarily sits beside another app. It is the user's 
 3. Place/receive a SIP call -> explicitly enable recording -> transcript -> summary / proposed tasks.
 4. Compose documents, spreadsheets and reports as later independent format blocks.
 5. Connect calendar, tasks, mail, MCP and local files; approved actions produce verifiable results.
+
+## Quick to market
+
+Ship one usable block at a time. A block means one complete user outcome, not a large subsystem: e.g. convert one file to Markdown, make one valid editable PPTX, place one SIP call, then record one call, then transcribe one recording. Reuse the current app/engine and UI; introduce only the minimum shared contract required by the next block. Build the full workspace iteratively around functioning blocks. No platform rewrite, generic workflow engine, marketplace or full catalog as a prerequisite for the first useful release. Each block remains usable without AI where appropriate. Release accepted blocks independently; keep incomplete features off.
 
 ## Product boundaries
 
