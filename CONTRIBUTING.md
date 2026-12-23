@@ -14,3 +14,7 @@ Want to add something the assistant can do? You probably do not need to change t
 - The assistant asks before it changes anything. New tools that change something need `ask_approval` in `engine/src/tools.rs`, and a right in `group`.
 - No background work while nothing is visible.
 - No new dependency for something macOS already does.
+
+## Sprint workflow
+
+Follow [AGENTS.md](AGENTS.md) and [the sprint plan](docs/SPRINTS.md). Use one issue and small reviewable commits, record exact test evidence and update the status ledger. New product-direction policies do not change the existing runtime until implemented and tested. Keep platform-specific dependencies behind adapters where practical; do not make the beta require new infrastructure.

@@ -1,0 +1,13 @@
+# Changelog
+
+## Unreleased
+
+- Define a local-first Human & Machine workspace as the product direction. Existing beta remains the native macOS edge toolbox.
+- Establish short sprint checkpoints, evidence-based QA and explicit planned versus verified capabilities.
+- Plan actual chat-to-artifact workflows, modular block runtime, document conversion and SIP/transcription. No runtime changes in this documentation sprint.
+
+## 3.3 — existing repository baseline
+
+Existing native macOS implementation includes chat, bots, dashboard, calendar/tasks, notes, voice memos and system utilities. Source baseline: 0ad52d3a. No independent release validation recorded here. Windows and Linux, SIP and document generation are not released.
+
+For every future accepted user-visible change, include issue/PR reference, supported platforms and known limitations. Never list planned functionality as shipped.
