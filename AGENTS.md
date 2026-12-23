@@ -2,6 +2,10 @@
 
 Read docs/PRODUCT.md, docs/ARCHITECTURE.md, docs/SPRINTS.md and docs/STATUS.md before work. GitHub issue is authoritative scope. Current beta remains macOS; preserve user data and working functionality. Do not rename project or bundle ID without owner decision.
 
+## Quick to market
+
+Deliver the shortest end-to-end usable outcome; reuse existing code and UI. A block is not a framework: one narrow input, one verifiable result, one test fixture. Introduce shared infrastructure only when an actual second use justifies it. Never make a first feature depend on a full workspace rewrite or general object/job engine. Ship stable core first, then separately accepted blocks, hidden/disabled until ready.
+
 ## Short sprint discipline
 
 - Claim one issue/small sprint at a time; record baseline SHA, bounded scope, tests, acceptance criteria and explicit exclusions before implementation.
