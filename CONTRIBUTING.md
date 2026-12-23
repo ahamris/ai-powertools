@@ -6,6 +6,8 @@ Bug reports and small, focused changes are welcome. By submitting a change you a
 2. Text shown to the user is written in English inside `L("…")`, with a Dutch translation in `nl.lproj/Localizable.strings`. `python3 translations.py check` finds missing ones; `python3 translations.py list` shows text that is not wrapped. The engine has its few texts in `l("Dutch", "English")`.
 3. A new language is a new `<language>.lproj` folder, plus its code in `Info.plist` and `translations.py`.
 
+Want to add something the assistant can do? You probably do not need to change the app: [build a tool](docs/TOOLS.md).
+
 ## Rules of the house
 
 - Nothing leaves the Mac without the user turning it on.

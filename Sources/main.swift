@@ -391,6 +391,9 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, NSPopoverDeleg
         }
         BenchmarkModel.shared.switchTo = { [weak self] k, r in self?.llmRun(k, done: r) ?? r(false) }; BenchmarkModel.shared.active = { [weak self] in self?.llm }
         chat.extraTools = [
+            ToolTile(icon: "cpu", title: L("AI models"), explanation: L("Pick a mode, see what fits")) { [weak self] in self?.chat.dismiss(); BenchmarkModel.showModels() },
+            ToolTile(icon: "brain", title: L("Memory"), explanation: L("What your assistant knows")) { [weak self] in self?.chat.dismiss(); MemoryModel.show() },
+            ToolTile(icon: "puzzlepiece.extension", title: L("Your own tools"), explanation: L("Add or build them")) { [weak self] in self?.chat.dismiss(); ExtensionModel.show() },
             ToolTile(icon: "speedometer", title: L("AI benchmark"), explanation: L("Find the best model")) { [weak self] in self?.chat.dismiss(); self?.benchmark() },
             ToolTile(icon: "externaldrive.badge.icloud", title: L("Backup"), explanation: L("Encrypted, to your own storage")) { [weak self] in self?.chat.dismiss(); self?.backup() },
             ToolTile(icon: "shield.lefthalf.filled", title: "Firewall", explanation: L("Rules and connections")) { [weak self] in self?.chat.dismiss(); self?.firewall() },
@@ -498,7 +501,7 @@ if CommandLine.arguments.contains("--self-test") {
     let td = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     let saved = try? Tabs.save(tw, in: td), mode = saved.flatMap { try? FileManager.default.attributesOfItem(atPath: $0.path)[.posixPermissions] as? Int }
     let pm = PickModel(tw, already: ["https://b.nl/"])
-    for (n, ok) in languageTest() + vpnTest() + settingsTest() + cleanerTest() + firewallTest() + chatTest() + stripTest() + appleTest() + securityTest() + windowTest() + botTest() + backupTest() + benchmarkTest() + plannerTest() + stickyTest() + utilitiesTest() + voiceTest() + attachmentTest() + [("model switch: Dutch word too", listModels { $0 == "lijst" ? "a|b|c" : "  llm lijst   key|label|model-id (for the app)" }.count == 1 && listModels { $0 == "list" ? "a|b|c" : "" }.count == 1), ("read model list", parseModels("standaard|Gemma · 4-bit|a/b\nx") == [LLMModel(key: "standaard", label: "Gemma · 4-bit", repo: "a/b")]), ("save tabs and read them back", saved != nil), ("file readable only by you", mode == 0o600),
+    for (n, ok) in languageTest() + vpnTest() + settingsTest() + cleanerTest() + firewallTest() + chatTest() + stripTest() + appleTest() + securityTest() + windowTest() + botTest() + backupTest() + benchmarkTest() + modelsTest() + screenTest() + extensionTest() + plannerTest() + stickyTest() + utilitiesTest() + voiceTest() + attachmentTest() + [("model switch: Dutch word too", listModels { $0 == "lijst" ? "a|b|c" : "  llm lijst   key|label|model-id (for the app)" }.count == 1 && listModels { $0 == "list" ? "a|b|c" : "" }.count == 1), ("read model list", parseModels("standaard|Gemma · 4-bit|a/b\nx") == [LLMModel(key: "standaard", label: "Gemma · 4-bit", repo: "a/b")]), ("save tabs and read them back", saved != nil), ("file readable only by you", mode == 0o600),
                     ("selection skips open tabs", pm.selected == [[tw[0][0]], tw[1]])] { if !ok { bad += 1 }; print(ok ? "ok  " : "FAIL", n) }
     try? FileManager.default.removeItem(at: td)
     print("live:", readPlace(), readState(), readIP()); print(testAll())
@@ -605,8 +608,28 @@ if CommandLine.arguments.contains("--ai-test") {      // real questions to the m
         let b = Date(); m.submit(v); wait(20) { if m.approval != nil { print("   [approval] \(m.approval!.title) \(m.approval!.detail)"); m.answer(true) }; return !m.busy }
         print(v, "\n  ->", m.lastAnswer ?? "-", m.problem.map { "FAIL: \($0)" } ?? "", String(format: "%.1fs", Date().timeIntervalSince(b)))
     }
+    if CommandLine.arguments.contains("--bot") {      // a bot in our own test window, and the example tool
+        _ = NSApplication.shared; NSApp.setActivationPolicy(.accessory); NSApp.finishLaunching()
+        let d = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString), c = Process(), x = ExtensionModel.shared, s = AppSettings.shared; try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
+        c.executableURL = Bundle.main.executableURL; c.arguments = ["--screen-test", "--window", d.path]; try? c.run(); wait(3)
+        m.appTool = { n, a, reply in
+            print("   [\(n)] \(a)"); let g = a.mapValues { v -> Any in v is NSNumber ? (v as! NSNumber).intValue : v }
+            DispatchQueue.global().async { let r = ScreenControl.shared.test(n, g, c.processIdentifier); DispatchQueue.main.async { reply(r) } }
+        }
+        func ask(_ v: String) { let b = Date(); m.submit(v); wait(60) { if let a = m.approval { print("   [approval, more: \(a.more)] \(a.title) \(a.detail)"); m.answer(true) }; return !m.busy }; print(v, "\n  ->", m.lastAnswer ?? "-", m.problem.map { "FAIL: \($0)" } ?? "", String(format: "%.1fs", Date().timeIntervalSince(b))) }
+        func state() -> String { wait(0.5); return (try? String(contentsOf: d.appendingPathComponent("state"), encoding: .utf8)) ?? "-" }
+        x.send = { m.send($0) }; print(ExtensionModel.install(URL(fileURLWithPath: FileManager.default.currentDirectoryPath + "/examples/text-count"), into: ExtensionModel.folder) ?? "example installed"); x.refresh(); wait(2)
+        for e in x.items where e.id == "text-count" { s.d.extensions[e.id] = e.hash }; print("own tools:", s.d.extensions.keys.sorted())
+        ask("Use the text count tool to count the words in: the quick brown fox jumps over the lazy dog")
+        m.new(); m.bot = Bot(name: "Tester", task: "Do what I ask in the app Test. Look first, then act.", allowed: ["screen"], apps: [BotApp(id: "test", name: "Test")]); wait(1)
+        ask("In the app Test, click the button Continue."); print("  state:", state())
+        ask("In the app Test, type blue shoes in the field Query on the page, then click Search now."); print("  state:", state()); c.terminate()
+    }
     exit(0)
 }
+
+// --screen-test: works in a window of its own, with a page in it. Touches no other app.
+if CommandLine.arguments.contains("--screen-test") { runScreenTest() }
 
 // --capture <folder>: captures the app's own windows for review; use AIPT_SETTINGS for separate settings.
 if let i = CommandLine.arguments.firstIndex(of: "--capture"), CommandLine.arguments.count > i + 1 {
@@ -638,6 +661,12 @@ if let i = CommandLine.arguments.firstIndex(of: "--capture"), CommandLine.argume
         b.models = [BenchModel(id: "org/model-4bit", name: "Model · 4-bit", key: "standard"), BenchModel(id: "org/model-heretic-4bit", name: "Model Heretic · 4-bit", key: "unrestricted")]; b.chosen = Set(b.models.map(\.id))
         b.results = [BenchResult(model: "org/model-heretic-4bit", uncensored: true, chip: "Apple M2 Pro", memory: 16, macOS: 27, speed: 44, quality: 92, open: 100, temperature: 0.2)]
         ToolWindow.show("benchmark", L("AI benchmark"), NSSize(width: 640, height: 760), BenchmarkView(m: b)); photo("benchmark"); NSApp.keyWindow?.close()
+        ToolWindow.show("models", L("AI models"), NSSize(width: 660, height: 860), ModelsView(m: b)); photo("models"); NSApp.keyWindow?.close()
+        let me = MemoryModel.shared, ex = ExtensionModel.shared
+        me.receive(["items": [["id": 3, "kind": "howto", "text": "Deploys with Forge", "source": "claude-code", "pending": true], ["id": 2, "kind": "preference", "text": "Prefers short answers", "source": "chat", "pinned": true], ["id": 1, "kind": "fact", "text": "Works from home on Fridays", "source": "user", "private": true]]]); me.sharing = true
+        ToolWindow.show("memory", L("Memory"), NSSize(width: 620, height: 640), MemoryView(m: me)); photo("memory"); NSApp.keyWindow?.close()
+        ex.items = [Extension(["id": "text-count", "hash": "a", "manifest": ["name": "Text count", "version": "1.0", "description": "Counts the words and characters of a text."]]), Extension(["id": "weather", "hash": "b", "manifest": ["name": "Weather", "mcp": ["npx"], "access": ["network": true]]]), Extension(["id": "broken", "error": "tool.json is missing."])]; m.i.d.extensions = ["text-count": "a", "weather": "old"]
+        ToolWindow.show("extensions", L("Your own tools"), NSSize(width: 620, height: 700), ExtensionsView(m: ex)); photo("extensions"); NSApp.keyWindow?.close()
         ToolWindow.show("backup", L("Backup"), NSSize(width: 600, height: 700), BackupView(m: k)); photo("backup0")
         m.i.d.backup.url = "http://192.168.1.10:9000"; m.i.d.backup.key = "key"; m.i.d.backup.ready = true; k.snapshots = [Snapshot(id: "a", date: Date(), folders: [])]; k.chosen = "a"; k.notice = L("The backup is intact."); photo("backup1"); NSApp.keyWindow?.close()
     }
@@ -645,7 +674,7 @@ if let i = CommandLine.arguments.firstIndex(of: "--capture"), CommandLine.argume
         if !own { m.i.d.windows = true }
         let s = Stats(), d = ChatDrawer(s) { _ in }; d.present(.security); wait(5)
         m.i.d.bots = own ? m.i.d.bots : [Bot.examples[0], Bot.examples[1]]
-        for (o, n) in [(Feature.security, "security"), (.system, "dashboard"), (.bots, "bots"), (.bots, "maker"), (.tools, "tools"), (.chat, "chat")] { if n == "maker" { d.bots.edit(Bot.examples[0]) }; d.present(o); wait(1.2); if let v = NSApp.windows.first(where: { $0 is DrawerPanel }) { run("/usr/sbin/screencapture", ["-x", "-o", "-l\(v.windowNumber)", "\(map)/\(n).png"]); if n == "chat", let h = NSScreen.screens.first?.frame.maxY { run("/usr/sbin/screencapture", ["-x", "-R\(Int(v.frame.minX + 60)),\(Int(h - v.frame.maxY + 60)),\(Int(v.frame.width - 76)),\(Int(v.frame.height - 90))", "\(map)/real.png"]) } } }
+        for (o, n) in [(Feature.security, "security"), (.system, "dashboard"), (.bots, "bots"), (.bots, "maker"), (.tools, "tools"), (.chat, "chat")] { if n == "maker" { var b = Bot.examples.first { $0.id == "ex-web" }!; b.start = "x"; d.bots.edit(b) }; if n == "chat" { d.model.approval = Approval(nr: 1, title: L("Your bot is working in \("Safari")"), detail: "button \"Next\"", more: true) }; d.present(o); wait(1.2); if let v = NSApp.windows.first(where: { $0 is DrawerPanel }) { run("/usr/sbin/screencapture", ["-x", "-o", "-l\(v.windowNumber)", "\(map)/\(n).png"]); if n == "chat", let h = NSScreen.screens.first?.frame.maxY { run("/usr/sbin/screencapture", ["-x", "-R\(Int(v.frame.minX + 60)),\(Int(h - v.frame.maxY + 60)),\(Int(v.frame.width - 76)),\(Int(v.frame.height - 90))", "\(map)/real.png"]) } } }
     }
     exit(0)
 }

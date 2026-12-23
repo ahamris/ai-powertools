@@ -10,6 +10,10 @@
 |---|---|
 | **Chat** | Works with Apple Intelligence or another model on your own Mac, or with your own API key for ChatGPT (OpenAI), Claude, Gemini or Grok. Searches your notes, reads your calendar, adds tasks. Always asks before it changes something. |
 | **Bots** | Make your own assistants with a fixed task, an optional first question and only the rights you give them. A bot starts when you click it, never by itself. |
+| **Work in your apps** (optional) | A bot can read, click and type in the apps and the browser you pick. It asks first, asks again for every send, payment, deletion or web address, never fills in passwords and shows a stop button while it works. |
+| **Memory** | What the assistant knows, in a searchable database on your Mac. Share it with Claude Code and other AI tools through MCP if you want, or pass it on as a knowledge file. |
+| **AI models and modes** | Pick what you are going to do: everyday, coding, getting things done or uncensored. The app picks the best model you have and shows a short list of open models that can use tools and fit your Mac. |
+| **Your own tools** | Add tools from the community or build one: a folder with a small program, or an MCP server. Each runs fenced in with only the access you approved. See [docs/TOOLS.md](docs/TOOLS.md). |
 | **Dashboard** | Your next appointments, today's tasks, security and bots, plus CPU, GPU, memory, disk, network and battery. |
 | **Calendar and Tasks** | Your existing Calendar and Reminders, one click away. |
 | **Sticky notes** | Float above other windows, stored as plain Markdown files. |
@@ -17,7 +21,7 @@
 | **Security** | VPN, firewall, backup, disk encryption, updates and screen lock checked in one place. |
 | **Tools** | Keep awake, colour picker, text from screen, clean-up, firewall, connection test, Chrome tab backup. |
 | **Backup** | Encrypted backups to your own S3-compatible storage (RustFS, MinIO, Backblaze B2, Cloudflare R2, Amazon S3 and others), with restore and check. Can set up RustFS with Docker on your own server. |
-| **AI benchmark** | Compares the local models on your Mac on speed, 12 small tasks and openness, finds the best setting and puts your own model back. |
+| **AI benchmark** | Compares the local models on your Mac on speed, 12 small tasks, use of tools and openness, finds the best setting and puts your own model back. |
 | **Windows** (optional) | Place windows on halves and quarters with shortcuts. |
 | **VPN profiles** (optional) | Switch [NetBird](https://netbird.io) profiles, manually or when your network changes. |
 
@@ -54,11 +58,10 @@ Then:
 ## How it is built
 
 - **App** (`Sources/`): Swift and SwiftUI, no third-party packages. Backups use [restic](https://restic.net) (BSD licence), downloaded on first use and checked against a fixed checksum. On macOS 26 and later it uses Liquid Glass.
-- **Engine** (`engine/`): a small Rust program on the [Laravel AI SDK for Rust](https://laravel.com/rust/docs). It keeps the conversations, runs the tools and guards the permissions. It talks to the app over stdin/stdout, opens no port and runs only while the app does.
+- **Engine** (`engine/`): a small Rust program on the [Laravel AI SDK for Rust](https://laravel.com/rust/docs). It keeps the conversations, runs the tools and guards the permissions. Started with `--mcp` it is also the memory server for other AI tools. It talks to the app over stdin/stdout, opens no port and runs only while the app does.
 
 ## Roadmap
 
-- Connect your own tools through MCP
 - Mail (IMAP), with passwords in the Keychain
 - Windows and Linux. The engine is written in Rust; the interface and the system tools are macOS code and have to be built separately for each platform.
 

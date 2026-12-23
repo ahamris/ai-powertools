@@ -1,8 +1,8 @@
 //! What the assistant may do. Reading is free within fixed limits; anything that changes something asks for approval first.
-use crate::{db::Db, l, model::Choice, Turn, Cfg};
+use crate::{db::Db, extend, l, memory::Memory, model::Choice, Turn, Cfg};
 use serde_json::{json, Value};
 use std::io::Write;
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 
@@ -23,6 +23,7 @@ pub fn list(k: &Choice) -> Value {
     if k.personal { out.extend([
         f("remember", "Remember one lasting fact about the user", &[("fact", "One complete sentence in the user's language, for example: Works in Utrecht on Mondays")]),
         f("forget", "Remove lines containing this text from your memory", &[("text", "Part of the line")]),
+        f("memory_search", "Search everything you remember about the user", &[("query", "A few words")]),
         f("notes_search", "Search the user's notes, sticky notes and voice memos; returns file names and lines", &[("query", "One word or short phrase")]),
         f("file_read", "Read a text file. A bare file name is looked up in the notes", &[("path", "File name or full path")]),
         f("note_create", "Create a new note as a file", &[("title", "Short title"), ("text", "Content in Markdown")]),
@@ -38,21 +39,29 @@ pub fn list(k: &Choice) -> Value {
         out.push(f("vpn_switch", "Switch to another VPN profile", &[("profile", &format!("One of: {}", k.vpn.join(", ")))]));
     }
     out.push(f("website_open", "Open a web address in the user's browser", &[("url", "Full address starting with https://")]));
-    if let Some(b) = &k.bot { out.retain(|f| b.allowed.iter().any(|m| m == group(f["function"]["name"].as_str().unwrap_or("")))); }
+    if k.personal && k.bot.as_ref().is_some_and(|b| !b.apps.is_empty()) { out.extend([
+        f("screen_look", "Look at an app: opens it if needed and lists what is on the screen, with a number for everything you can use", &[("app", &format!("One of: {}", k.bot.as_ref().map(|b| b.apps.join(", ")).unwrap_or_default()))]),
+        f("screen_click", "Click something you saw with screen_look", &[("number", "The number in front of it")]),
+        f("screen_type", "Type text into a field you saw with screen_look. Replaces the text of a one-line field", &[("number", "The number of the field"), ("text", "The text")]),
+        f("screen_key", "Press one key in the app", &[("key", "One of: return, tab, escape, space, up, down, left, right, pageup, pagedown")]),
+    ]); }
+    out.extend(k.functions.iter().map(|x| json!({"type":"function","function":{"name":x.name,"description":x.description,"parameters":x.parameters}})));
+    if let Some(b) = &k.bot { out.retain(|f| b.allowed.iter().any(|m| *m == right(k, f["function"]["name"].as_str().unwrap_or("")))); }
     json!(out)
 }
 /// The right that belongs to a tool; the app uses the same names (`Bots.swift`).
+pub fn right(k: &Choice, name: &str) -> String { k.functions.iter().find(|x| x.name == name).map(|x| format!("x:{}", x.from.id)).unwrap_or_else(|| group(name).into()) }
 pub fn group(name: &str) -> &'static str {
     match name {
         "calendar_read" => "calendar", "tasks_read" | "task_create" => "tasks", "notes_search" | "file_read" | "note_create" => "notes",
-        "remember" | "forget" | "conversations_search" => "memory", "mac_status" => "mac", "vpn_status" | "vpn_switch" => "vpn", "website_open" => "web", _ => "",
+        "screen_look" | "screen_click" | "screen_type" | "screen_key" => "screen", "remember" | "forget" | "memory_search" | "conversations_search" => "memory", "mac_status" => "mac", "vpn_status" | "vpn_switch" => "vpn", "website_open" => "web", _ => "",
     }
 }
 /// Rights the bot was given, but for which this provider has no tool at all.
 pub fn lacking(k: &Choice) -> Vec<String> {
     let l = list(k);
-    k.bot.iter().flat_map(|b| &b.allowed).filter(|m| !l.as_array().into_iter().flatten().any(|f| group(f["function"]["name"].as_str().unwrap_or("")) == m.as_str()))
-        .map(|m| match m.as_str() { "calendar" => "the calendar", "tasks" => "tasks", "notes" => "notes and files", "memory" => "memory and earlier conversations", x => x }.to_string()).collect()
+    k.bot.iter().flat_map(|b| &b.allowed).filter(|m| !l.as_array().into_iter().flatten().any(|f| right(k, f["function"]["name"].as_str().unwrap_or("")) == **m))
+        .map(|m| match m.as_str() { "calendar" => "the calendar", "tasks" => "tasks", "notes" => "notes and files", "memory" => "memory and earlier conversations", "screen" => "the apps on this Mac", x => x.trim_start_matches("x:") }.to_string()).collect()
 }
 /// What a bot reads ahead when it starts, so that even a small model begins with the real data.
 const PREREAD: [&str; 3] = ["calendar_read", "tasks_read", "mac_status"];
@@ -83,6 +92,7 @@ pub fn fitting(all: &Value, b: &[Value]) -> Value {
     let past = |name: &str| match name {
         "calendar_read" => begin(&q, &["agenda", "afspra", "kalender", "calendar", "appointment", "event", "meeting", "vergadering", "vandaag", "morgen", "overmorgen", "today", "tomorrow", "schedule"]),
         "tasks_read" | "task_create" => begin(&q, &["taak", "taken", "todo", "herinner", "remind", "task"]) || q.contains("to-do") || q.contains("to do"),
+        "memory_search" => begin(&q, &["geheugen", "herinner", "memory"]),
         "remember" | "forget" => begin(&q, &["onthoud", "onthouden", "vergeet", "remember", "forget"]),
         "notes_search" | "file_read" | "note_create" => begin(&q, &["notitie", "note", "notes", "memo", "bestand", "file", "postit", "opgeschreven", "aantekening"]) || q.contains("post-it"),
         "conversations_search" => begin(&q, &["gesprek", "conversation", "eerder", "earlier", "vorige"]),
@@ -99,6 +109,11 @@ pub fn describe(name: &str, a: &Value) -> String {
     match name {
         "remember" => format!("{}: {}", l("Onthouden", "Remember"), s("fact")),
         "forget" => format!("{}: {}", l("Vergeten", "Forget"), s("text")),
+        "memory_search" => format!("{}: {}", l("Zoekt in het geheugen", "Searches memory"), s("query")),
+        "screen_look" => format!("{} {}", l("Kijkt naar", "Looks at"), s("app")),
+        "screen_click" => l("Klikt", "Clicks"),
+        "screen_type" => format!("{}: {}", l("Typt", "Types"), s("text")),
+        "screen_key" => format!("{} {}", l("Toets", "Key"), s("key")),
         "conversations_search" => format!("{}: {}", l("Zoekt in gesprekken", "Searches conversations"), s("query")),
         "notes_search" => format!("{}: {}", l("Zoekt in notities", "Searches notes"), s("query")),
         "file_read" => format!("{} {}", l("Leest", "Reads"), s("path")),
@@ -110,6 +125,7 @@ pub fn describe(name: &str, a: &Value) -> String {
         "vpn_status" => l("Bekijkt je VPN", "Checks your VPN"),
         "vpn_switch" => format!("{} {}", l("VPN wisselen naar", "Switch VPN to"), s("profile")),
         "website_open" => format!("{} {}", l("Opent", "Opens"), s("url")),
+        x if x.starts_with("x_") => { let t = x[2..].replace('_', " "); let mut c = t.chars(); c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default() }
         _ => format!("{}: {name}", l("Onbekende tool", "Unknown tool")),
     }
 }
@@ -121,7 +137,7 @@ pub fn fields(k: &Choice, name: &str, mut a: Value) -> Value {
     let needed: Vec<&str> = f["function"]["parameters"]["required"].as_array().map(|r| r.iter().filter_map(|x| x.as_str()).collect()).unwrap_or_default();
     let Some(o) = a.as_object_mut() else { return json!({}) };
     let missing: Vec<&&str> = needed.iter().filter(|n| !o.contains_key(**n)).collect();
-    let odd: Vec<String> = o.keys().filter(|k| !needed.contains(&k.as_str())).cloned().collect();
+    let odd: Vec<String> = o.keys().filter(|k| f["function"]["parameters"]["properties"].get(k.as_str()).is_none()).cloned().collect();
     if let ([m], [v]) = (&missing[..], &odd[..]) { let w = o.remove(v).unwrap_or_default(); o.insert(m.to_string(), w); }
     a
 }
@@ -138,6 +154,8 @@ pub fn perform(b: &mut Turn, conversation: i64, name: &str, a: &Value) -> String
     let r: Result<String, String> = match name {
         "remember" => remember(&b.cfg, &s("fact")),
         "forget" => forget(b, &s("text")),
+        "memory_search" => query(&s("query")).and_then(|q| Memory::open(&b.cfg.map)?.search(&q, false, 12)).map(|r| if r.is_empty() { l("Niets gevonden.", "Nothing found.") } else { r.iter().map(|m| format!("- {}", m["text"].as_str().unwrap_or(""))).collect::<Vec<_>>().join("\n") }),
+        x if x.starts_with("screen_") => screen(b, x, a),
         "conversations_search" => query(&s("query")).and_then(|q| Db::open(&b.cfg.map)?.search(&q, conversation)).map(|r| if r.is_empty() { l("Niets gevonden.", "Nothing found.") } else { r.join("\n---\n") }),
         "notes_search" => query(&s("query")).and_then(|q| notes_search(&b.cfg.notes, &q)),
         "file_read" => file_read(b, &s("path")),
@@ -158,6 +176,12 @@ pub fn perform(b: &mut Turn, conversation: i64, name: &str, a: &Value) -> String
             else if b.ask_approval(&l("Website openen?", "Open website?"), &u) { exec("/usr/bin/open", &[&u]); Ok(l("Geopend.", "Opened.")) }
             else { Ok(refused()) }
         }
+        _ if b.functions.iter().any(|f| f.name == name) => {
+            let all = b.functions.clone(); let f = all.iter().find(|f| f.name == name).expect("checked above");
+            let title = f.from.manifest["name"].as_str().unwrap_or(&f.from.id).to_string();
+            if !extend::harmless(&f.from) && !b.ask_for(&format!("{} {title}?", l("Gebruik", "Use")), &format!("{}\n{}", f.tool, serde_json::to_string_pretty(a).unwrap_or_default()), &format!("x:{}", f.from.id)) { Ok(refused()) }
+            else { let stop = b.stop.clone(); extend::call(&b.cfg, f, a, &move || stop.load(std::sync::atomic::Ordering::Relaxed)) }
+        }
         _ => Err(l("Deze tool bestaat niet.", "This tool does not exist.")),
     };
     short(&r.unwrap_or_else(|e| format!("{}: {e}", l("Mislukt", "Failed"))), 6000)
@@ -168,56 +192,55 @@ fn short(t: &str, n: usize) -> String {
 }
 fn query(q: &str) -> Result<String, String> { if q.chars().count() < 2 { Err(l("Zoekterm is te kort.", "The search term is too short.")) } else { Ok(q.into()) } }
 
-// MARK: memory (Markdown, yours to edit)
-fn heading() -> String { l("# Geheugen van de assistent\n\nEén feit per regel. Je kunt dit bestand gewoon aanpassen.\n\n", "# Assistant memory\n\nOne fact per line. You can edit this file freely.\n\n") }
-pub fn memory_file(c: &Cfg) -> Result<PathBuf, String> {
-    let p = c.map.join("Memory.md");
-    if !p.exists() { write(&p, &heading())?; }
-    Ok(p)
-}
-fn write(p: &Path, t: &str) -> Result<(), String> {
-    let tmp = p.with_extension("tmp");
-    let _ = std::fs::remove_file(&tmp);
-    let mut f = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&tmp).map_err(|e| e.to_string())?;
-    f.write_all(t.as_bytes()).and_then(|_| f.sync_all()).and_then(|_| std::fs::rename(&tmp, p)).map_err(|e| e.to_string())
-}
-/// Everything except the heading; for a very large file the newest lines.
-pub fn memory_read(c: &Cfg) -> String {
-    let t = std::fs::read_to_string(c.map.join("Memory.md")).unwrap_or_default();
-    let (mut out, mut sum) = (Vec::new(), 0);
-    for l in t.lines().rev().filter(|l| !l.trim().is_empty() && !l.starts_with("# ") && !l.starts_with("Eén feit per regel.") && !l.starts_with("One fact per line.")) {
-        sum += l.chars().count();
-        if sum > 5000 { break; }
-        out.push(l);
-    }
-    out.reverse();
-    out.join("\n")
-}
+// MARK: memory
 fn remember(c: &Cfg, fact: &str) -> Result<String, String> {
-    let f = fact.split_whitespace().collect::<Vec<_>>().join(" ");
-    if f.is_empty() || f.chars().count() > 300 { return Err(l("Geef één korte zin.", "Give one short sentence.")); }
-    let p = memory_file(c)?;
-    let mut t = std::fs::read_to_string(&p).map_err(|e| e.to_string())?;
-    if t.lines().any(|l| l.trim_start_matches("- ").eq_ignore_ascii_case(&f)) { return Ok(l("Dat wist ik al.", "I already knew that.")); }
-    if !t.ends_with('\n') { t.push('\n'); }
-    t.push_str(&format!("- {f}\n"));
-    write(&p, &t)?;
-    Ok(format!("{}: {f}", l("Onthouden", "Remembered")))
+    let f = Memory::clean(fact)?;
+    Ok(if Memory::open(&c.map)?.add(&f, "fact", "chat", false)? { format!("{}: {f}", l("Onthouden", "Remembered")) } else { l("Dat wist ik al.", "I already knew that.") })
 }
 fn forget(b: &mut Turn, q: &str) -> Result<String, String> {
-    let q = query(q)?.to_lowercase();
-    let p = memory_file(&b.cfg)?;
-    let hit = |l: &str| l.starts_with("- ") && l.to_lowercase().contains(&q);
-    let t = std::fs::read_to_string(&p).map_err(|e| e.to_string())?;
-    let gone: Vec<&str> = t.lines().filter(|l| hit(l)).collect();
+    let m = Memory::open(&b.cfg.map)?;
+    let gone = m.containing(&query(q)?)?;
     if gone.is_empty() { return Ok(l("Niets gevonden in het geheugen.", "Nothing found in memory.")); }
-    if !b.ask_approval(&l("Uit het geheugen verwijderen?", "Remove from memory?"), &gone.join("\n")) { return Ok(refused()); }
-    // Read again: the file may have changed in the meantime. Only the lines shown are removed.
-    let now = std::fs::read_to_string(&p).map_err(|e| e.to_string())?;
-    let rest: String = now.lines().filter(|l| !gone.contains(l)).map(|l| format!("{l}\n")).collect();
-    write(&p, &rest)?;
-    Ok(format!("{}:\n{}", l("Verwijderd", "Removed"), gone.join("\n")))
+    let shown = gone.iter().map(|g| format!("- {}", g.1)).collect::<Vec<_>>().join("\n");
+    if !b.ask_approval(&l("Uit het geheugen verwijderen?", "Remove from memory?"), &shown) { return Ok(refused()); }
+    // Only the lines shown are removed.
+    for (id, _) in &gone { m.erase(*id)?; }
+    Ok(format!("{}:\n{shown}", l("Verwijderd", "Removed")))
 }
+
+// MARK: working in other apps
+/// Steps that can cost money, send something or remove something are asked every time, whatever the user allowed before.
+pub fn sensitive(t: &str) -> bool {
+    let t = t.to_lowercase();
+    ["send", "verzend", "verstuur", "submit", "post", "plaats", "publish", "publice", "buy", "koop", "order", "bestel", "pay", "betal", "afreken", "checkout", "book", "boek", "reserv", "delete", "verwijder", "remove", "wis", "erase", "discard", "trash", "prullen", "confirm", "bevestig", "accept", "akkoord", "agree", "sign", "teken", "transfer", "overmak", "overboek", "subscribe", "abonn", "unsubscribe", "install", "download", "share", "deel", "allow", "sta toe", "toestaan", "save", "bewaar", "opslaan", "log out", "uitlog", "log in", "inlog", "ok"].iter()
+        .any(|w| t.split(|c: char| !c.is_alphanumeric()).any(|x| if w.len() < 4 { x == *w } else { x.starts_with(w) }) || (w.contains(' ') && t.contains(w)))
+}
+/// Something a browser would open: a page address can carry data to a stranger.
+fn address(t: &str) -> bool {
+    t.contains("://") || t.split_whitespace().any(|w| w.split('.').collect::<Vec<_>>().windows(2).any(|p| p[0].ends_with(|c: char| c.is_alphanumeric()) && p[1].chars().take_while(|c| c.is_alphanumeric()).count() >= 2))
+}
+fn screen(b: &mut Turn, name: &str, a: &Value) -> Result<String, String> {
+    let s = |k: &str| match &a[k] { Value::String(t) => t.trim().to_string(), Value::Null => String::new(), v => v.to_string() };
+    if name == "screen_look" { return b.ask_app(name, a); }
+    // The app says what is really behind the number; the model's own description does not count.
+    let target = b.ask_app("screen_target", a)?;
+    let Some((app, label)) = target.split_once('\n').map(|(a, l)| (a.to_string(), l.to_string())) else { return Ok(not_done(&target)) };
+    let text = s("text");
+    let what = match name { "screen_click" => format!("clicked {label}"), "screen_type" => format!("typed the text in {label}"), _ => format!("pressed {}", s("key")) };
+    let always = match name { "screen_click" => sensitive(&label) || !label.contains('"'), "screen_type" => label.ends_with("browser") || address(&text) || text.len() > 400, _ => matches!(s("key").as_str(), "return" | "space") };
+    let (title, detail) = match name {
+        "screen_click" => (format!("{} {app}?", l("Klikken in", "Click in")), label),
+        "screen_type" => (format!("{} {app}?", l("Typen in", "Type in")), format!("{label}\n\n{text}")),
+        _ => (format!("{} {app}?", l("Toets indrukken in", "Press a key in")), format!("{}\n\n{label}", s("key"))),
+    };
+    if b.ask_for(&title, &detail, &if always { String::new() } else { format!("screen:{app}") }) {
+        // Small models otherwise repeat a step that worked, or report one that did not.
+        let r = b.ask_app(name, a)?;
+        Ok(if failed(&r) { not_done(&r) } else { format!("Done: {what}. Do not repeat this step. The screen now:\n{r}") })
+    } else { Ok(refused()) }
+}
+fn failed(t: &str) -> bool { t.starts_with("Failed") || t.starts_with("Mislukt") || t.is_empty() }
+fn not_done(t: &str) -> String { format!("{t}\nThis step was NOT done: nothing was clicked or typed. Use screen_look and try it again, or tell the user it did not work.") }
 
 // MARK: notes and files
 fn is_text(p: &Path) -> bool { p.extension().and_then(|e| e.to_str()).is_some_and(|e| matches!(e.to_lowercase().as_str(), "md" | "txt" | "markdown")) }

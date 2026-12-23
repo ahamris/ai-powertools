@@ -1,0 +1,20 @@
+{
+  "id": "text-count",
+  "name": "Text count",
+  "version": "1.0",
+  "author": "AI PowerTools",
+  "description": "Counts the words and characters of a text. A small example to start from.",
+  "command": ["run.sh"],
+  "access": {},
+  "tools": [
+    {
+      "name": "count",
+      "description": "Count the words and characters of a text exactly",
+      "parameters": {
+        "type": "object",
+        "properties": { "text": { "type": "string", "description": "The text to count" } },
+        "required": ["text"]
+      }
+    }
+  ]
+}

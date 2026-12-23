@@ -7,7 +7,7 @@ let chatPath = Bundle.main.path(forResource: "powertools-assistant", ofType: nil
 
 struct Message: Identifiable, Equatable { let id = UUID(); var role: String, text: String, outcome = "", attachments: [String] = [] }
 struct Conversation: Identifiable, Equatable { let id: Int, title: String, timeText: Date }
-struct Approval: Equatable { let nr: Int, title: String, detail: String }
+struct Approval: Equatable { let nr: Int, title: String, detail: String; var more = false }
 
 final class ChatModel: ObservableObject {
     @Published var messages: [Message] = []
@@ -25,7 +25,7 @@ final class ChatModel: ObservableObject {
     let voice = Voice()
     var modelReady: () -> Bool = { true }
     var appTool: (String, [String: Any], @escaping (String) -> Void) -> Void = { _, _, reply in reply(L("Not available.")) }
-    var speed: (Double) -> Void = { _ in }
+    var speed: (Double) -> Void = { _ in }, needsYou: () -> Void = {}
     private let apple = AppleAI()
     private var proc: Process?, stdin: FileHandle?, rest = Data()
 
@@ -48,7 +48,7 @@ final class ChatModel: ObservableObject {
     }
     private func stopped(_ p: Process) {
         guard proc === p else { return }
-        proc = nil; stdin = nil; approval = nil; apple.stop()
+        proc = nil; stdin = nil; approval = nil; apple.stop(); ScreenControl.shared.finish()
         if busy { busy = false; problem = L("Chat stopped unexpectedly. Send your question again.") }
         logLine("chat engine stopped")
     }
@@ -75,7 +75,7 @@ final class ChatModel: ObservableObject {
             approval = nil
             if let l = messages.lastIndex(where: { $0.role == "tool" }) { messages[l].outcome = j["outcome"] as? String ?? "" }
         case "approval":
-            approval = Approval(nr: j["nr"] as? Int ?? 0, title: j["title"] as? String ?? "", detail: j["detail"] as? String ?? "")
+            approval = Approval(nr: j["nr"] as? Int ?? 0, title: j["title"] as? String ?? "", detail: j["detail"] as? String ?? "", more: j["more"] as? Bool ?? false); needsYou()
             if voice.conversation { voice.feed(L("\(approval!.title) Choose on screen.\n")) }
         case "app":
             let nr = j["nr"] as? Int ?? 0
@@ -83,9 +83,11 @@ final class ChatModel: ObservableObject {
         case "apple": apple.begin(j) { [weak self] r in self?.send(r) }
         case "apple_out": apple.outcome(j["id"] as? Int ?? 0, text)
         case "apple_stop": apple.stop()
-        case "done": busy = false; approval = nil; if let t = j["tps"] as? Double { speed(t) }; if voice.conversation { voice.finishTurn() }
-        case "error": busy = false; approval = nil; problem = text; voice.stopAll()
-        case "notice": problem = text
+        case "done": busy = false; approval = nil; ScreenControl.shared.finish(); if let t = j["tps"] as? Double { speed(t) }; if voice.conversation { voice.finishTurn() }
+        case "error": busy = false; approval = nil; ScreenControl.shared.finish(); problem = text; voice.stopAll()
+        case "notice": problem = text; MemoryModel.shared.notice = text
+        case "mem", "mem_export": MemoryModel.shared.receive(j)
+        case "ext": ExtensionModel.shared.receive(j)
         case "list":
             conversations = (j["items"] as? [[String: Any]] ?? []).map { Conversation(id: $0["id"] as? Int ?? 0, title: $0["title"] as? String ?? "", timeText: Date(timeIntervalSince1970: $0["timeText"] as? Double ?? 0)) }
         case "id": conversation = j["id"] as? Int
@@ -158,7 +160,7 @@ final class ChatModel: ObservableObject {
         else if let t = b.string(forType: .string), !t.isEmpty { attachments.append(Attachment(name: L("Clipboard"), text: t)) } else { problem = L("There is no text on the clipboard.") }
     }
     var lastAnswer: String? { messages.last { $0.role == "assistant" }?.text }
-    func answer(_ yes: Bool) { if let a = approval { approval = nil; send(["t": "approval", "nr": a.nr, "yes": yes]) } }
+    func answer(_ yes: Bool, all: Bool = false) { if let a = approval { approval = nil; send(["t": "approval", "nr": a.nr, "yes": all ? "all" as Any : yes]) } }
     func new() { guard !busy else { return }; voice.stopAll(); attachments = []; showKeys = false; problem = nil; showList = false; bot = nil; conversation = nil; messages = []; send(["t": "new"]) }
     func open(_ g: Conversation) { guard !busy else { return }; voice.stopAll(); problem = nil; showList = false; send(["t": "open", "id": g.id]) }
 }
@@ -187,12 +189,13 @@ struct ChatView: View {
     @ObservedObject var voice: Voice
     @ObservedObject var s: Stats
     @ObservedObject var i = AppSettings.shared
+    @ObservedObject var bench = BenchmarkModel.shared
     var dismiss: () -> Void = {}, llmDo: (String) -> Void = { _ in }
     @FocusState var focus: Bool
     var body: some View {
         Page(o: .chat, subtitle: (m.bot.map { "\($0.name) · " } ?? "") + i.subtitle(s), dismiss: dismiss) {
             HeaderButton("clock.arrow.circlepath", L("Previous conversations (⌘K)"), on: m.showList) { m.showKeys = false; m.showList.toggle(); if m.showList { m.search = ""; m.send(["t": "list"]) } }
-            HeaderButton("brain", L("View and edit memory")) { m.send(["t": "memory"]) }
+            HeaderButton("brain", L("View and edit memory")) { MemoryModel.show() }
             HeaderButton("square.and.pencil", L("New conversation (⌘N)")) { m.new(); focus = true }.disabled(m.busy)
         } content: {
             VStack(spacing: 0) {
@@ -291,7 +294,8 @@ struct ChatView: View {
         VStack(alignment: .leading, spacing: 8) {
             Text(a.title).font(.system(size: 13, weight: .semibold))
             ScrollView { Text(a.detail).font(.system(size: 12, design: .monospaced)).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }.frame(maxHeight: 150).fixedSize(horizontal: false, vertical: true)
-            HStack { Pill(text: L("Decline"), icon: "xmark") { m.answer(false) }; Pill(text: L("Allow"), icon: "checkmark", on: true) { m.answer(true) } }
+            HStack { Pill(text: L("Decline"), icon: "xmark") { m.answer(false) }; Pill(text: a.more ? L("Allow once") : L("Allow"), icon: "checkmark", on: true) { m.answer(true) } }
+            if a.more { Button(L("Allow this until the answer is finished")) { m.answer(true, all: true) }.buttonStyle(.link).font(.system(size: 12)) }
         }.padding(12).background(C.chip, in: RoundedRectangle(cornerRadius: 10)).padding(.horizontal, 14).padding(.top, 8)
     }
     var subtitle: some View {
@@ -325,7 +329,10 @@ struct ChatView: View {
                     if s.hasAI { Divider() }
                     ForEach(s.models, id: \.key) { k in Button { i.d.ai = "llm"; if s.llm != k.key { llmDo(k.key) } } label: { if s.llm == k.key, i.provider == .llm { Image(systemName: "checkmark") }; Text("\(k.key.capitalized): \(k.label)") } }
                     if s.llm != nil { Divider(); Button("Stop model") { m.voice.stopAll(); llmDo("stop") } }
-                    Divider(); Button(L("AI settings…")) { SettingsWindow.shared.present(1) }
+                    Divider()
+                    Menu(L("Mode")) { ForEach(AIMode.allCases) { x in Button { bench.choose(x) } label: { if bench.mode == x { Image(systemName: "checkmark") }; Text(x.title) } } }
+                    Button(L("All AI models…")) { BenchmarkModel.showModels() }
+                    Button(L("AI settings…")) { SettingsWindow.shared.present(1) }
                 } label: {
                     HStack(spacing: 4) { Text(i.name(s)).lineLimit(1); Image(systemName: "chevron.down").font(.system(size: 8, weight: .bold)) }
                         .font(.system(size: 12, weight: .medium)).foregroundStyle(!i.done(s) && !s.llmBusy ? C.accent : .primary)
@@ -445,7 +452,10 @@ final class ChatDrawer {
     init(_ s: Stats, llmDo: @escaping (String) -> Void) {
         stats = s; self.llmDo = llmDo
         nav.switched = { [weak self] old in if old == .chat { self?.model.voice.stopAll() }; self?.reload() }
-        model.appTool = { [weak self] n, a, reply in n.hasPrefix("vpn_") ? self?.vpnTool(n, a, reply) : self?.planner.answer(n, a, reply) }
+        model.needsYou = { [weak self] in if self?.open == false { self?.present(.chat) } }      // a question nobody sees would block the bot
+        MemoryModel.shared.send = { [weak self] in self?.model.send($0) }; ExtensionModel.shared.send = MemoryModel.shared.send
+        ScreenControl.shared.stop = { [weak self] in self?.model.stop() }
+        model.appTool = { [weak self] n, a, reply in n.hasPrefix("screen_") ? ScreenControl.shared.answer(n, a, self?.model.bot?.allowed.contains("screen") == true ? self?.model.bot?.apps ?? [] : [], reply) : n.hasPrefix("vpn_") ? self?.vpnTool(n, a, reply) : self?.planner.answer(n, a, reply) }
         model.modelReady = { [weak self] in self.map { AppSettings.shared.done($0.stats) } ?? false }
         memos.recording = { [weak self] b in self?.nav.recording = b; self?.switched() }
         memos.beforeRecording = { [weak self] in self?.model.voice.stopAll() }
@@ -524,7 +534,7 @@ final class ChatDrawer {
     // MARK: Closing by itself
     private var watchers: [Any] = [], down = NSPoint.zero
     /// Not during a voice conversation, an open approval request or while picking a colour.
-    var mayClose: Bool { !PinState.shared.on && model.approval == nil && !model.voice.conversation && model.voice.listening == nil && !tools.choosing }
+    var mayClose: Bool { !PinState.shared.on && model.approval == nil && ScreenControl.shared.working == nil && !model.voice.conversation && model.voice.listening == nil && !tools.choosing }
     /// Closes after a click in another app. Dragging does not count, so you can drop a file from Finder into the chat.
     func outside(_ a: NSPoint, _ b: NSPoint) { if open, mayClose, hypot(a.x - b.x, a.y - b.y) < 6 { dismiss() } }
     private func watch(_ on: Bool) {

@@ -21,7 +21,7 @@ sign() { if [ -n "${SIGN_ID:-}" ]; then codesign --force --options runtime --tim
 bundle() {   # $1 = target app
   rm -rf "$1/Contents/Resources"; mkdir -p "$1/Contents/MacOS" "$1/Contents/Resources"
   cp Info.plist "$1/Contents/Info.plist"; cp build/AIPowerTools "$1/Contents/MacOS/AIPowerTools"
-  cp -R AppIcon.icns en.lproj nl.lproj build/$BIN "$1/Contents/Resources/"
+  cp -R AppIcon.icns en.lproj nl.lproj examples build/$BIN "$1/Contents/Resources/"
   sign "$1/Contents/Resources/$BIN"; sign "$1"
 }
 

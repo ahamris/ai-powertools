@@ -13,6 +13,7 @@ struct SettingsData: Codable, Equatable {
     var ai = "", url = "", models: [String: String] = [:], personal = false, windows = false
     var order: [String] = [], bots: [Bot] = []
     var backup = BackupSettings(), temperatures: [String: Double] = [:], community = false
+    var mode = "everyday", modeModels: [String: String] = [:], extensions: [String: String] = [:]      // extensions: id and the fingerprint the user approved
     var direct: VPNProfile? { profiles.first(where: \.direct) }
     var exitNode: VPNProfile? { profiles.first { !$0.direct } }
     func profile(_ id: String?) -> VPNProfile? { profiles.first { $0.id == id } }
@@ -75,7 +76,8 @@ final class AppSettings: ObservableObject {
         guard let a = provider else { return [:] }
         var r: [String: Any] = ["kind": a.rawValue, "model": d.models[a.rawValue] ?? "", "personal": d.personal, "vpn": d.vpnOn && hasNetBird ? d.profiles.map(\.name) : []]
         if a == .llm { r["url"] = "http://127.0.0.1:8800/v1" } else if a == .server { r["url"] = d.url }
-        if let t = d.temperatures[a == .llm ? activeRepo : d.models[a.rawValue] ?? ""], !a.cloud { r["temperature"] = t }
+        if let t = AIMode(rawValue: d.mode)?.temperature ?? d.temperatures[a == .llm ? activeRepo : d.models[a.rawValue] ?? ""], !a.cloud { r["temperature"] = t }
+        r["mode"] = d.mode; if !d.extensions.isEmpty { r["extensions"] = d.extensions }
         if withKey.contains(a.rawValue), let k = APIKeyStore.read(a.rawValue) { r["key"] = k }
         return r
     }
@@ -301,7 +303,7 @@ struct PrivacyView: View {
                 punt("hand.raised.fill", L("Asks first"), L("The assistant always asks before it adds, opens or switches anything."))
                 punt("waveform", L("Speech stays here"), L("Dictation, memo transcription and text recognition happen on your Mac."))
             }
-            Section(L("Internet traffic")) { Text(L("Only what you turn on: your chosen AI provider, your public IP address (Cloudflare), your own VPN, your encrypted backup, and GitHub for the backup program and shared benchmark results.")).foregroundStyle(.secondary) }
+            Section(L("Internet traffic")) { Text(L("Only what you turn on: your chosen AI provider, your public IP address (Cloudflare), your own VPN, your encrypted backup, GitHub for the backup program and shared benchmark results, and tools you add yourself.")).foregroundStyle(.secondary) }
             Section { HStack { Button(L("Show my data in Finder")) { NSWorkspace.shared.open(URL(fileURLWithPath: AppSettings.map)) }; Button(L("Open log")) { NSWorkspace.shared.open(logURL) } } }
         }.formStyle(.grouped)
     }
@@ -378,6 +380,6 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
 }
 func settingsTest() -> [(String, Bool)] {
     let i = AppSettings.read(Data(#"{"ai":"openai","profiles":[{"id":"a","name":"A","short":"","icon":"x","route":""}],"unknown":1}"#.utf8))
-    return [("settings: older file stays readable", i?.ai == "openai" && i?.direct?.id == "a" && i?.publicIP == false), ("settings: broken file does not crash", AppSettings.read(Data("{".utf8)) == nil),
+    return [("settings: older file stays readable", i?.ai == "openai" && i?.direct?.id == "a" && i?.publicIP == false), ("settings: bots of an older version are kept", AppSettings.read(Data(#"{"bots":[{"id":"b","name":"B","icon":"x","task":"t","start":"","allowed":["notes"]}]}"#.utf8))?.bots.first?.allowed == ["notes"]), ("settings: broken file does not crash", AppSettings.read(Data("{".utf8)) == nil),
             ("settings: missing parts inside a part", AppSettings.read(Data(#"{"backup":{"url":"http://x"}}"#.utf8))?.backup.folders.count == 2), ("settings: no secret in the file", !String(decoding: (try? JSONEncoder().encode(SettingsData())) ?? Data(), as: UTF8.self).lowercased().contains("secret"))]
 }

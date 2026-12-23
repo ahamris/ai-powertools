@@ -9,20 +9,21 @@ use std::time::{Duration, Instant};
 
 /// The user's choice; comes from the app with every question. The key stays in memory and is stored nowhere.
 #[derive(Clone, Default)]
-pub struct Choice { pub kind: String, pub url: String, pub model: String, pub temperature: Option<f64>, key: String, pub personal: bool, pub vpn: Vec<String>, pub bot: Option<Bot>, pub preread: Option<String> }
+pub struct Choice { pub kind: String, pub url: String, pub model: String, pub temperature: Option<f64>, key: String, pub personal: bool, pub vpn: Vec<String>, pub mode: String, pub functions: Arc<Vec<crate::extend::Function>>, pub bot: Option<Bot>, pub preread: Option<String> }
 /// Assistant with a fixed task. `allowed` holds the groups of tools the user switched on.
 #[derive(Clone, Default)]
-pub struct Bot { pub id: String, pub name: String, pub task: String, pub allowed: Vec<String> }
+pub struct Bot { pub id: String, pub name: String, pub task: String, pub allowed: Vec<String>, pub apps: Vec<String> }
 impl Bot {
     pub fn read(v: &Value) -> Option<Self> {
         let s = |k: &str| v[k].as_str().unwrap_or("").trim().to_string();
-        (!s("task").is_empty()).then(|| Bot { id: s("id"), name: s("name"), task: s("task").chars().take(4_000).collect(), allowed: v["allowed"].as_array().into_iter().flatten().filter_map(|x| x.as_str().map(String::from)).collect() })
+        let l = |k: &str| v[k].as_array().into_iter().flatten().filter_map(|x| x.as_str().map(String::from)).collect::<Vec<_>>();
+        (!s("task").is_empty()).then(|| Bot { id: s("id"), name: s("name"), task: s("task").chars().take(4_000).collect(), allowed: l("allowed"), apps: l("apps") })
     }
 }
 impl Choice {
     pub fn read(v: &Value) -> Self {
         let s = |k: &str| v[k].as_str().unwrap_or("").trim().to_string();
-        let k = Choice { kind: s("kind"), url: s("url"), model: s("model"), key: s("key"), personal: v["personal"] == true, temperature: v["temperature"].as_f64().filter(|t| (0.0..=1.0).contains(t)),
+        let k = Choice { kind: s("kind"), url: s("url"), model: s("model"), key: s("key"), mode: s("mode"), personal: v["personal"] == true, temperature: v["temperature"].as_f64().filter(|t| (0.0..=1.0).contains(t)),
             vpn: v["vpn"].as_array().map(|l| l.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default(), ..Default::default() };
         let local = k.local();
         Choice { personal: k.personal || local, ..k }
@@ -101,7 +102,7 @@ impl SetupStep {
         if !s.calls.is_empty() || !s.text.is_empty() { u.action = None; }      // an empty step after an action does not erase the outcome
         for c in &s.calls {
             let t = s.out.iter().find(|r| r.0 == c.id).map(|r| r.1.clone()).unwrap_or_else(|| l("Gestopt door de gebruiker.", "Stopped by the user."));
-            u.action = tools::is_action(&c.name).then(|| t.clone());
+            u.action = if tools::is_action(&c.name) { Some(t.clone()) } else if c.name.starts_with("screen_") && t.starts_with("Done: ") { Some(l("De laatste stap in de app is uitgevoerd. Controleer op het scherm of alles klopt.", "The last step in the app was done. Check on the screen that everything is right.")) } else { None };
             u.new.push(json!({"role":"tool","tool_call_id":c.id,"name":c.name,"content":t}));
         }
         u.text = s.text;
@@ -115,7 +116,7 @@ pub fn ask(turn: &Arc<Mutex<Turn>>, choice: &Choice, system: &str, b: &[Value], 
     if choice.kind == "llm" {
         choice.model = active(&tools::exec(&cfg.llm.to_string_lossy(), &["status"])).ok_or_else(|| l("Er draait geen model. Kies er eerst een.", "No model is running. Choose one first."))?;
     }
-    let mut p = ai::agent(system).provider(choice.provider()?).messages(messages(b)).max_steps(crate::MAX_ROUNDS).tool_call_concurrency(1).timeout(Duration::from_secs(900));
+    let mut p = ai::agent(system).provider(choice.provider()?).messages(messages(b)).max_steps(crate::max_rounds(&choice)).tool_call_concurrency(1).timeout(Duration::from_secs(900));
     p = match choice.model.as_str() { "" | "balanced" => p.model(Model::Balanced), "quick" => p.model(Model::Cheapest), "slim" => p.model(Model::Smartest), m => p.model(m) };
     if matches!(choice.kind.as_str(), "llm" | "server") { p = p.temperature(choice.temperature.unwrap_or(0.6) as _).max_tokens(2048); }
     if with_tools {
@@ -183,7 +184,7 @@ fn apple(turn: &Arc<Mutex<Turn>>, choice: &Choice, system: &str, b: &[Value], co
                 let id = format!("a{nr}-{count}");
                 notify(json!({"t":"tool","name":name,"text":tools::describe(&name, &args)}));
                 // Only what was really offered to the model, and not endlessly.
-                let allowed = count <= crate::MAX_ROUNDS && t.as_array().is_some_and(|t| t.iter().any(|f| f["function"]["name"] == name.as_str()));
+                let allowed = count <= crate::max_rounds(choice) && t.as_array().is_some_and(|t| t.iter().any(|f| f["function"]["name"] == name.as_str()));
                 let r = if allowed { tools::perform(&mut turn.lock().unwrap_or_else(|e| e.into_inner()), conversation, &name, &args) } else { l("Mislukt: dit kan nu niet.", "Failed: not possible now.") };
                 let r: String = r.chars().take(6_000).collect();
                 notify(json!({"t":"tool_done","name":name,"outcome":r}));

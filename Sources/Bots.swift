@@ -2,18 +2,27 @@ import SwiftUI
 
 /// A bot is an assistant with a fixed task and fixed rights. It only starts when the user clicks it.
 struct Bot: Codable, Identifiable, Equatable {
-    var id = UUID().uuidString, name = "", icon = "sparkles", task = "", start = "", allowed: [String] = []
+    var id = UUID().uuidString, name = "", icon = "sparkles", task = "", start = "", allowed: [String] = [], apps: [BotApp] = []
+    init(id: String = UUID().uuidString, name: String = "", icon: String = "sparkles", task: String = "", start: String = "", allowed: [String] = [], apps: [BotApp] = []) { self.id = id; self.name = name; self.icon = icon; self.task = task; self.start = start; self.allowed = allowed; self.apps = apps }
+    /// Bots saved by an older version miss the newer fields.
+    init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: CodingKeys.self); func s(_ k: CodingKeys) -> String? { try? c.decode(String.self, forKey: k) }
+        self.init(id: s(.id) ?? UUID().uuidString, name: s(.name) ?? "", icon: s(.icon) ?? "sparkles", task: s(.task) ?? "", start: s(.start) ?? "", allowed: (try? c.decode([String].self, forKey: .allowed)) ?? [], apps: (try? c.decode([BotApp].self, forKey: .apps)) ?? [])
+    }
     var complete: Bool { ![name, task].contains { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } }
-    var forEngine: [String: Any] { ["id": id, "name": name, "task": task, "allowed": allowed] }
+    var forEngine: [String: Any] { ["id": id, "name": name, "task": task, "allowed": allowed, "apps": allowed.contains("screen") ? apps.filter { !ScreenControl.blocked($0.id) }.map(\.name) : []] }
     static let icons = ["sparkles", "sun.max.fill", "pencil.line", "note.text", "stethoscope", "briefcase.fill", "book.fill", "lightbulb.fill", "cart.fill", "heart.fill", "graduationcap.fill", "globe"]
     /// The engine uses the same names (`tools.rs`) and enforces the rights.
     static var rights: [(id: String, name: String)] {
-        [("calendar", L("Read calendar")), ("tasks", L("Read and add tasks")), ("notes", L("Read and create notes")), ("memory", L("Memory and earlier conversations")), ("mac", L("Status of your Mac")), ("vpn", L("View and switch VPN")), ("web", L("Open websites"))]
+        [("calendar", L("Read calendar")), ("tasks", L("Read and add tasks")), ("notes", L("Read and create notes")), ("memory", L("Memory and earlier conversations")), ("mac", L("Status of your Mac")), ("vpn", L("View and switch VPN")), ("web", L("Open websites")), ("screen", L("Work in apps and your browser"))]
+            + ExtensionModel.shared.items.filter(ExtensionModel.shared.on).map { ("x:" + $0.id, $0.name) }
     }
+    static var browser: [BotApp] { URL(string: "https://example.com").flatMap { NSWorkspace.shared.urlForApplication(toOpen: $0) }.flatMap { u in Bundle(url: u)?.bundleIdentifier.map { [BotApp(id: $0, name: FileManager.default.displayName(atPath: u.path).replacingOccurrences(of: ".app", with: ""))] } } ?? [] }
     static var examples: [Bot] {
         [Bot(id: "ex-morning", name: L("Morning briefing"), icon: "sun.max.fill", task: L("Give a short briefing of the day. First list today's appointments with their times, then the tasks due today or earlier. End with the most important thing to start with."), start: L("What is on for today?"), allowed: ["calendar", "tasks"]),
          Bot(id: "ex-writing", name: L("Writing helper"), icon: "pencil.line", task: L("Improve the text I send. Use plain words and short sentences, and keep my tone and the facts. Return only the improved text.")),
          Bot(id: "ex-notes", name: L("Notes helper"), icon: "note.text", task: L("Find the answer to my question in my notes and memos. Name the file where you found it. If it is not there, say so. Suggest a task if something needs to be done."), allowed: ["notes", "tasks"]),
+         Bot(id: "ex-web", name: L("Web helper"), icon: "globe", task: L("Do what I ask in my web browser, step by step. Look at the page first and look again after every step. Tell me what you found, and stop when something has to be paid, sent or signed."), allowed: ["screen"], apps: Bot.browser),
          Bot(id: "ex-mac", name: L("Mac doctor"), icon: "stethoscope", task: L("Check the status of my Mac. Tell me in plain language what is fine and what needs attention, and give at most three tips."), start: L("How is my Mac doing?"), allowed: ["mac"])]
     }
 }
@@ -21,8 +30,14 @@ final class BotModel: ObservableObject {
     @Published var editing: Bot?
     @Published var new = false
     let i = AppSettings.shared
-    func create(_ b: Bot = Bot()) { var n = b; n.id = UUID().uuidString; new = true; editing = n }
-    func edit(_ b: Bot) { new = false; editing = b }
+    func create(_ b: Bot = Bot()) { var n = b; n.id = UUID().uuidString; new = true; editing = n; ExtensionModel.shared.refresh() }
+    func edit(_ b: Bot) { new = false; editing = b; ExtensionModel.shared.refresh() }
+    func add(_ a: BotApp) { if ScreenControl.blocked(a.id) { NSSound.beep() } else if editing?.apps.contains(a) == false { editing?.apps.append(a) } }
+    static func running() -> [BotApp] { NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular }.compactMap { r in r.bundleIdentifier.map { BotApp(id: $0, name: r.localizedName ?? $0) } }.filter { !ScreenControl.blocked($0.id) }.sorted { $0.name < $1.name } }
+    func chooseApp() {
+        let p = NSOpenPanel(); p.directoryURL = URL(fileURLWithPath: "/Applications"); p.allowedContentTypes = [.applicationBundle]; p.level = .modalPanel; p.message = L("Apps for passwords and commands cannot be chosen."); NSApp.activate(ignoringOtherApps: true)
+        if p.runModal() == .OK, let u = p.url, let id = Bundle(url: u)?.bundleIdentifier { add(BotApp(id: id, name: FileManager.default.displayName(atPath: u.path).replacingOccurrences(of: ".app", with: ""))) }
+    }
     func save() {
         guard let b = editing, b.complete else { return }
         if let n = i.d.bots.firstIndex(where: { $0.id == b.id }) { i.d.bots[n] = b } else { i.d.bots.append(b) }
@@ -74,6 +89,25 @@ struct BotsView: View {
             .background(soft ? AnyShapeStyle(C.chip) : AnyShapeStyle(Feature.bots.color.gradient), in: RoundedRectangle(cornerRadius: 10, style: .continuous)).accessibilityHidden(true)
     }
     func field(_ k: WritableKeyPath<Bot, String>) -> Binding<String> { Binding(get: { m.editing?[keyPath: k] ?? "" }, set: { m.editing?[keyPath: k] = $0 }) }
+    @ViewBuilder func appPicker(_ b: Bot) -> some View {
+        group(L("In which apps?"))
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(b.apps) { a in
+                HStack(spacing: 8) {
+                    if let u = NSWorkspace.shared.urlForApplication(withBundleIdentifier: a.id) { Image(nsImage: NSWorkspace.shared.icon(forFile: u.path)).resizable().frame(width: 22, height: 22).accessibilityHidden(true) }
+                    Text(verbatim: a.name).font(.system(size: 13)); Spacer()
+                    HeaderButton("minus.circle", L("Remove \(a.name)")) { m.editing?.apps.removeAll { $0.id == a.id } }
+                }
+            }
+            Menu(L("Add app")) {
+                ForEach(BotModel.running().filter { r in !b.apps.contains { $0.id == r.id } }) { a in Button(a.name) { m.add(a) } }
+                Divider(); Button(L("Choose another app…")) { m.chooseApp() }
+            }.fixedSize()
+            if !WindowArranger.allowed { HStack { Text(L("macOS must allow this first.")).font(.system(size: 12)).foregroundStyle(C.amber); Spacer(); Button(L("Allow access")) { WindowArranger.askAccess() }.controlSize(.small) } }
+            Text(L("The bot sees what is on the screen in these apps. It asks before it clicks or types; you can allow clicking until it is done. Sending, paying, deleting and web addresses are asked every time. It never fills in passwords.")).font(.system(size: 11)).foregroundStyle(C.dim).fixedSize(horizontal: false, vertical: true)
+            if i.provider?.cloud == true { Text(L("You use an online provider: what is on the screen is sent to it.")).font(.system(size: 11)).foregroundStyle(C.amber).fixedSize(horizontal: false, vertical: true) }
+        }.padding(12).frame(maxWidth: .infinity, alignment: .leading).background(C.card, in: RoundedRectangle(cornerRadius: 12))
+    }
     @ViewBuilder var maker: some View {
         let b = m.editing ?? Bot()
         group(L("Name"))
@@ -94,6 +128,7 @@ struct BotsView: View {
                 Toggle(isOn: Binding(get: { b.allowed.contains(r.id) }, set: { on in if on { m.editing?.allowed.append(r.id) } else { m.editing?.allowed.removeAll { $0 == r.id } } })) { Text(r.name).font(.system(size: 13)).frame(maxWidth: .infinity, alignment: .leading) }.toggleStyle(.switch).controlSize(.small).padding(.vertical, 6)
             }
         }.padding(.horizontal, 12).padding(.vertical, 4).background(C.card, in: RoundedRectangle(cornerRadius: 12))
+        if b.allowed.contains("screen") { appPicker(b) }
         Text(L("A bot only starts when you click it, and asks permission before it adds, opens or switches anything.")).font(.system(size: 11)).foregroundStyle(C.dim).fixedSize(horizontal: false, vertical: true)
         HStack {
             if !m.new { Button(L("Delete")) { m.erase(b) } }
