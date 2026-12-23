@@ -1,21 +1,20 @@
 name: Engine tests
 on:
-  pull_request:
-    paths:
-      - 'engine/**'
-      - '.github/workflows/engine-tests.yml'
   push:
     branches:
-      - main
-      - fix/sprint-01a-storage-diagnostics
-    paths:
-      - 'engine/**'
-      - '.github/workflows/engine-tests.yml'
+      - '**'
+  pull_request:
   workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: engine-tests-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   engine:
+    # Same-repository changes are tested on their exact pushed SHA; fork PRs
+    # are tested on the PR merge commit. Avoid paying for duplicate runs.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: macos-latest
     timeout-minutes: 20
     defaults:
