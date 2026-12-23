@@ -1,18 +1,31 @@
 use rusqlite::{params, Connection};
 use serde_json::{json, Value};
-use std::os::unix::fs::PermissionsExt;
+use std::fs::{self, OpenOptions};
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::Path;
 
 pub struct Db(Connection);
 fn e(x: rusqlite::Error) -> String { format!("Conversations: {x}") }
+fn storage_error(action: &str, path: &Path, error: impl std::fmt::Display) -> String {
+    format!("Conversations: {action} '{}': {error}", path.display())
+}
 
 impl Db {
     pub fn open(map: &Path) -> Result<Self, String> {
-        std::fs::create_dir_all(map).map_err(|x| x.to_string())?;
-        let _ = std::fs::set_permissions(map, std::fs::Permissions::from_mode(0o700));
+        fs::create_dir_all(map).map_err(|x| storage_error("create data directory", map, x))?;
+        fs::set_permissions(map, fs::Permissions::from_mode(0o700))
+            .map_err(|x| storage_error("protect data directory", map, x))?;
         let path = map.join("conversations.sqlite");
-        let c = Connection::open(&path).map_err(e)?;
-        let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+        // New database files are private from creation, not only after SQLite opens them.
+        // Never truncate an existing conversation store.
+        match OpenOptions::new().write(true).create_new(true).mode(0o600).open(&path) {
+            Ok(_) => {}
+            Err(x) if x.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(x) => return Err(storage_error("create database", &path, x)),
+        }
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600))
+            .map_err(|x| storage_error("protect database", &path, x))?;
+        let c = Connection::open(&path).map_err(|x| storage_error("open database", &path, x))?;
         c.busy_timeout(std::time::Duration::from_secs(5)).map_err(e)?;
         c.execute_batch(
             "PRAGMA foreign_keys=ON;
