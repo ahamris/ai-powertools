@@ -39,9 +39,15 @@ enum Probe {
         let u = never ? L("Your Mac does not ask for a password after sleep.") : direct ? L("Your Mac asks for your password immediately.") : s.map { L("Your Mac asks for your password \($0 / 60) min after the display turns off.") } ?? L("Could not read this.")
         return CheckItem(id: "slot", icon: "lock.display", title: L("Screen lock"), status: !known ? .info : good ? .good : .attention, explanation: u, iconButton: good && direct ? "" : L("Edit"), target: panelView("Lock-Screen-Settings.extension"))
     }
+    /// The app's own backup counts when it is set up and recent; otherwise Time Machine decides.
+    static func ownBackup(_ ready: Bool, _ last: Date?, _ problem: String?, _ now: Date = Date()) -> CheckItem? {
+        guard ready else { return nil }
+        let good = problem == nil && (last.map { now.timeIntervalSince($0) < 7 * 86400 } ?? false)
+        return CheckItem(id: "backup", icon: "externaldrive.badge.icloud", title: L("Backup"), status: good ? .good : .attention, explanation: problem ?? last.map { L("Last backup to your storage: \($0.formatted(date: .abbreviated, time: .shortened)).") } ?? L("Your storage is connected, but there is no backup yet."), iconButton: L("Open"), target: "app:s3backup")
+    }
     static func backup(_ target: String, _ latest: String, _ now: Date = Date()) -> CheckItem {
         let p = panelView("Time-Machine-Settings.extension"), name = target.split(separator: "\n").first { $0.hasPrefix("Name") }?.split(separator: ":").last.map { $0.trimmingCharacters(in: .whitespaces) }
-        guard let name else { return CheckItem(id: "backup", icon: "externaldrive.badge.timemachine", title: L("Backup"), status: .attention, explanation: L("No backup set up. If your Mac breaks or gets lost, you lose everything that is stored only here."), iconButton: L("Set Up"), target: p) }
+        guard let name else { return CheckItem(id: "backup", icon: "externaldrive.badge.timemachine", title: L("Backup"), status: .attention, explanation: L("No backup set up. If your Mac breaks or gets lost, you lose everything that is stored only here."), iconButton: L("Set Up"), target: "app:s3backup") }
         let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = "yyyy-MM-dd-HHmmss"
         let d = latest.split(separator: "/").last.flatMap { f.date(from: String($0.prefix(17))) }
         guard let d else { return CheckItem(id: "backup", icon: "externaldrive.badge.timemachine", title: L("Backup"), status: .info, explanation: L("Set up on \(name). The date of the last backup cannot be read; the disk may not be connected."), iconButton: L("Back Up Now"), target: "app:backup") }
@@ -60,7 +66,8 @@ enum Probe {
     /// Everything at once, so as fast as the slowest check.
     static func everything() -> [CheckItem] {
         let l: [() -> CheckItem] = [vpn, { firewall(run(fwTool, ["--getglobalstate"]).out) },
-            { let d = run("/usr/bin/tmutil", ["destinationinfo"]).out; return backup(d, d.contains("Name") ? run("/usr/bin/tmutil", ["latestbackup"]).out.trimmingCharacters(in: .whitespacesAndNewlines) : "") },
+            { let own = ownBackup(AppSettings.shared.d.backup.ready, BackupModel.last, BackupModel.failed); if let own, own.status == .good { return own }
+              let d = run("/usr/bin/tmutil", ["destinationinfo"]).out; if let own, !d.contains("Name") { return own }; return backup(d, d.contains("Name") ? run("/usr/bin/tmutil", ["latestbackup"]).out.trimmingCharacters(in: .whitespacesAndNewlines) : "") },
             { filevault(run("/usr/bin/fdesetup", ["status"]).out) }, { slot(run("/usr/sbin/sysadminctl", ["-screenLock", "status"]).out) },
             { updates(NSDictionary(contentsOfFile: "/Library/Preferences/com.apple.SoftwareUpdate.plist") as? [String: Any] ?? [:]) },
             { system(run("/usr/bin/csrutil", ["status"]).out, run("/usr/sbin/spctl", ["--status"]).out) }, { parts([22, 445, 5900].filter(portOpen)) },
@@ -128,6 +135,7 @@ func securityTest() -> [(String, Bool)] {
     let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = "yyyy-MM-dd-HHmmss"; let now = f.date(from: "2026-12-23-120000")!
     let target = "====\nName          : Backup\nKind          : Local\n"
     return [("security: read firewall", Probe.firewall("Firewall is enabled. (State = 1)").status == .good && Probe.firewall("Firewall is disabled. (State = 0)").status == .attention),
+        ("security: own backup", Probe.ownBackup(false, now, nil, now) == nil && Probe.ownBackup(true, now, nil, now)?.status == .good && Probe.ownBackup(true, now.addingTimeInterval(-9 * 86400), nil, now)?.status == .attention && Probe.ownBackup(true, now, "x", now)?.status == .attention),
         ("security: no backup needs attention", Probe.backup("tmutil: No destinations configured.", "").status == .attention),
         ("security: old and recent backup", Probe.backup(target, "/Volumes/x/2026-12-22-101500.backup", now).status == .good && Probe.backup(target, "/Volumes/x/2026-12-01-101500.backup", now).status == .attention && Probe.backup(target, "error", now).status == .info),
         ("security: screen lock", Probe.slot("screenLock delay is 300 seconds").status == .good && Probe.slot("screenLock delay is 3600 seconds").status == .attention && Probe.slot("screenLock is off").status == .attention && Probe.slot("screenLock delay is immediate").status == .good && Probe.slot("?").status == .info),

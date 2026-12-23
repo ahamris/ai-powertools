@@ -12,6 +12,7 @@ struct SettingsData: Codable, Equatable {
     var links: [QuickLink] = [], tests: [QuickLink] = []
     var ai = "", url = "", models: [String: String] = [:], personal = false, windows = false
     var order: [String] = [], bots: [Bot] = []
+    var backup = BackupSettings(), temperatures: [String: Double] = [:], community = false
     var direct: VPNProfile? { profiles.first(where: \.direct) }
     var exitNode: VPNProfile? { profiles.first { !$0.direct } }
     func profile(_ id: String?) -> VPNProfile? { profiles.first { $0.id == id } }
@@ -31,6 +32,7 @@ final class AppSettings: ObservableObject {
     static let map = NSHomeDirectory() + "/Library/Application Support/AI PowerTools"
     @Published var d = SettingsData() { didSet { if d != oldValue { save(); modified(oldValue) } } }
     @Published var withKey: Set<String> = []
+    var activeRepo = ""      // model that the `llm` switch runs now
     var modified: (SettingsData) -> Void = { _ in }
     private let file = URL(fileURLWithPath: ProcessInfo.processInfo.environment["AIPT_SETTINGS"] ?? map + "/Settings.json")
     init() {
@@ -40,9 +42,10 @@ final class AppSettings: ObservableObject {
     /// Missing fields get their default value, so an older file keeps working.
     static func read(_ data: Data) -> SettingsData? {
         guard let empty = try? JSONSerialization.jsonObject(with: JSONEncoder().encode(SettingsData())) as? [String: Any], let own = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let together = try? JSONSerialization.data(withJSONObject: empty.merging(own) { $1 }) else { return nil }
+              let together = try? JSONSerialization.data(withJSONObject: fill(empty, own)) else { return nil }
         return try? JSONDecoder().decode(SettingsData.self, from: together)
     }
+    private static func fill(_ a: [String: Any], _ b: [String: Any]) -> [String: Any] { a.merging(b) { x, y in if let x = x as? [String: Any], let y = y as? [String: Any] { return fill(x, y) }; return y } }
     private func save() {
         let e = JSONEncoder(); e.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
         do {
@@ -72,6 +75,7 @@ final class AppSettings: ObservableObject {
         guard let a = provider else { return [:] }
         var r: [String: Any] = ["kind": a.rawValue, "model": d.models[a.rawValue] ?? "", "personal": d.personal, "vpn": d.vpnOn && hasNetBird ? d.profiles.map(\.name) : []]
         if a == .llm { r["url"] = "http://127.0.0.1:8800/v1" } else if a == .server { r["url"] = d.url }
+        if let t = d.temperatures[a == .llm ? activeRepo : d.models[a.rawValue] ?? ""], !a.cloud { r["temperature"] = t }
         if withKey.contains(a.rawValue), let k = APIKeyStore.read(a.rawValue) { r["key"] = k }
         return r
     }
@@ -297,7 +301,7 @@ struct PrivacyView: View {
                 punt("hand.raised.fill", L("Asks first"), L("The assistant always asks before it adds, opens or switches anything."))
                 punt("waveform", L("Speech stays here"), L("Dictation, memo transcription and text recognition happen on your Mac."))
             }
-            Section(L("Internet traffic")) { Text(L("Only what you turn on: your chosen AI provider, your public IP address (Cloudflare) and your own VPN.")).foregroundStyle(.secondary) }
+            Section(L("Internet traffic")) { Text(L("Only what you turn on: your chosen AI provider, your public IP address (Cloudflare), your own VPN, your encrypted backup, and GitHub for the backup program and shared benchmark results.")).foregroundStyle(.secondary) }
             Section { HStack { Button(L("Show my data in Finder")) { NSWorkspace.shared.open(URL(fileURLWithPath: AppSettings.map)) }; Button(L("Open log")) { NSWorkspace.shared.open(logURL) } } }
         }.formStyle(.grouped)
     }
@@ -342,7 +346,7 @@ struct WelcomeView: View {
     }
 }
 final class SettingsWindow: NSObject, NSWindowDelegate {
-    static let shared = SettingsWindow(), size = NSSize(width: 620, height: 580)
+    static let shared = SettingsWindow(), size = NSSize(width: 620, height: 580), smallest = NSSize(width: 480, height: 360)
     let model = SettingsModel()
     private var window: NSWindow?, welcomeWindow: NSWindow?
     func present(_ tab: Int = 0) {
@@ -353,11 +357,14 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
                 let c = NSHostingController(rootView: v.frame(maxWidth: .infinity, maxHeight: .infinity)); c.title = n; c.sizingOptions = []; c.preferredContentSize = Self.size
                 let i = NSTabViewItem(viewController: c); i.label = n; i.image = NSImage(systemSymbolName: ic, accessibilityDescription: n); t.addTabViewItem(i)
             }
-            let w = NSWindow(contentViewController: t); w.styleMask = [.titled, .closable]; w.toolbarStyle = .preference; w.isReleasedWhenClosed = false; w.setContentSize(Self.size); w.center(); window = w
+            let w = NSWindow(contentViewController: t); w.styleMask = [.titled, .closable, .miniaturizable, .resizable]; w.toolbarStyle = .preference; w.isReleasedWhenClosed = false; w.contentMinSize = Self.smallest; w.setContentSize(Self.size); w.center(); w.delegate = self; w.setFrameAutosaveName("settings"); window = w; keepSize()
         }
         (window?.contentViewController as? NSTabViewController)?.selectedTabViewItemIndex = tab
         NSApp.activate(ignoringOtherApps: true); window?.makeKeyAndOrderFront(nil)
     }
+    /// Each tab asks for its own size when you switch; give them all the size the user chose.
+    private func keepSize() { if let w = window, let t = w.contentViewController as? NSTabViewController { for i in t.tabViewItems { i.viewController?.preferredContentSize = w.contentLayoutRect.size } } }
+    func windowDidResize(_ n: Notification) { if (n.object as? NSWindow) === window { keepSize() } }
     func welcome() {
         model.step = 0
         if model.i.d.ai.isEmpty, AppleAI.mode == .done { model.i.d.ai = "apple" }      // works right away, free and on this Mac
@@ -367,10 +374,10 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
         }
         NSApp.activate(ignoringOtherApps: true); welcomeWindow?.makeKeyAndOrderFront(nil)
     }
-    func windowWillClose(_ n: Notification) { model.i.d.done = true }
+    func windowWillClose(_ n: Notification) { if (n.object as? NSWindow) === welcomeWindow { model.i.d.done = true } }
 }
 func settingsTest() -> [(String, Bool)] {
     let i = AppSettings.read(Data(#"{"ai":"openai","profiles":[{"id":"a","name":"A","short":"","icon":"x","route":""}],"unknown":1}"#.utf8))
     return [("settings: older file stays readable", i?.ai == "openai" && i?.direct?.id == "a" && i?.publicIP == false), ("settings: broken file does not crash", AppSettings.read(Data("{".utf8)) == nil),
-            ("settings: no key in the file", !String(decoding: (try? JSONEncoder().encode(SettingsData())) ?? Data(), as: UTF8.self).lowercased().contains("key"))]
+            ("settings: missing parts inside a part", AppSettings.read(Data(#"{"backup":{"url":"http://x"}}"#.utf8))?.backup.folders.count == 2), ("settings: no secret in the file", !String(decoding: (try? JSONEncoder().encode(SettingsData())) ?? Data(), as: UTF8.self).lowercased().contains("secret"))]
 }

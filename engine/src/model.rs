@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 /// The user's choice; comes from the app with every question. The key stays in memory and is stored nowhere.
 #[derive(Clone, Default)]
-pub struct Choice { pub kind: String, pub url: String, pub model: String, key: String, pub personal: bool, pub vpn: Vec<String>, pub bot: Option<Bot>, pub preread: Option<String> }
+pub struct Choice { pub kind: String, pub url: String, pub model: String, pub temperature: Option<f64>, key: String, pub personal: bool, pub vpn: Vec<String>, pub bot: Option<Bot>, pub preread: Option<String> }
 /// Assistant with a fixed task. `allowed` holds the groups of tools the user switched on.
 #[derive(Clone, Default)]
 pub struct Bot { pub id: String, pub name: String, pub task: String, pub allowed: Vec<String> }
@@ -22,7 +22,7 @@ impl Bot {
 impl Choice {
     pub fn read(v: &Value) -> Self {
         let s = |k: &str| v[k].as_str().unwrap_or("").trim().to_string();
-        let k = Choice { kind: s("kind"), url: s("url"), model: s("model"), key: s("key"), personal: v["personal"] == true,
+        let k = Choice { kind: s("kind"), url: s("url"), model: s("model"), key: s("key"), personal: v["personal"] == true, temperature: v["temperature"].as_f64().filter(|t| (0.0..=1.0).contains(t)),
             vpn: v["vpn"].as_array().map(|l| l.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default(), ..Default::default() };
         let local = k.local();
         Choice { personal: k.personal || local, ..k }
@@ -117,7 +117,7 @@ pub fn ask(turn: &Arc<Mutex<Turn>>, choice: &Choice, system: &str, b: &[Value], 
     }
     let mut p = ai::agent(system).provider(choice.provider()?).messages(messages(b)).max_steps(crate::MAX_ROUNDS).tool_call_concurrency(1).timeout(Duration::from_secs(900));
     p = match choice.model.as_str() { "" | "balanced" => p.model(Model::Balanced), "quick" => p.model(Model::Cheapest), "slim" => p.model(Model::Smartest), m => p.model(m) };
-    if matches!(choice.kind.as_str(), "llm" | "server") { p = p.temperature(0.6).max_tokens(2048); }
+    if matches!(choice.kind.as_str(), "llm" | "server") { p = p.temperature(choice.temperature.unwrap_or(0.6) as _).max_tokens(2048); }
     if with_tools {
         let mut t = Tools::new();
         for f in tools::without_preread(&tools::list(&choice), choice.preread.is_some()).as_array().into_iter().flatten().map(|f| &f["function"]) {

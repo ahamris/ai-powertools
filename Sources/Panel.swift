@@ -189,27 +189,32 @@ final class Stats: ObservableObject {
         guard !tpsBusy, llm != nil else { return }
         tpsBusy = true; tpsError = nil
         Task { @MainActor in
-            do { tps = try await Stats.speed() } catch { tpsError = L("Measurement failed"); logLine("tokens/s: \(error)") }
+            do { tps = try await Stats.speedNow() } catch { tpsError = L("Measurement failed"); logLine("tokens/s: \(error)") }
             tpsBusy = false
         }
     }
-    static func speed() async throws -> Double {
+    static func speedNow() async throws -> Double {
         let st = run(llmPath, ["status"]).out
         guard let a = st.firstIndex(of: "("), let b = st.firstIndex(of: ")"), a < b else { throw URLError(.cannotConnectToHost) }
-        var r = URLRequest(url: URL(string: "http://127.0.0.1:8800/v1/chat/completions")!, timeoutInterval: 60)
+        return try await speed("http://127.0.0.1:8800/v1", String(st[st.index(after: a)..<b]))
+    }
+    static func speed(_ url: String, _ model: String) async throws -> Double {
+        guard let u = URL(string: url.trimmingCharacters(in: CharacterSet(charactersIn: "/ ")) + "/chat/completions") else { throw URLError(.badURL) }
+        var r = URLRequest(url: u, timeoutInterval: 90)
         r.httpMethod = "POST"; r.setValue("application/json", forHTTPHeaderField: "Content-Type")
         r.httpBody = try JSONSerialization.data(withJSONObject: [
-            "model": String(st[st.index(after: a)..<b]), "stream": true, "stream_options": ["include_usage": true], "max_tokens": 120,
+            "model": model, "stream": true, "stream_options": ["include_usage": true], "max_tokens": 120,
             "messages": [["role": "user", "content": "Write a short paragraph about the history of the bicycle."]]])
         let (bytes, resp) = try await URLSession.shared.bytes(for: r)
         guard (resp as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
-        var first: Date?, last = Date(), tokens = 0
+        var first: Date?, last = Date(), tokens = 0, pieces = 0
         for try await line in bytes.lines where line.hasPrefix("data: {") {
             guard let j = try JSONSerialization.jsonObject(with: Data(line.dropFirst(6).utf8)) as? [String: Any] else { continue }
             if let u = j["usage"] as? [String: Any], let n = u["completion_tokens"] as? Int { tokens = n }
             let delta = (j["choices"] as? [[String: Any]])?.first?["delta"] as? [String: Any]
-            if let t = delta?["content"] as? String, !t.isEmpty { last = Date(); if first == nil { first = last } }
+            if let t = delta?["content"] as? String, !t.isEmpty { pieces += 1; last = Date(); if first == nil { first = last } }
         }
+        if tokens == 0 { tokens = pieces }      // not every server reports the number
         guard let f = first, tokens > 1, last > f else { throw URLError(.cannotParseResponse) }
         return Double(tokens - 1) / last.timeIntervalSince(f)
     }

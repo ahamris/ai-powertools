@@ -42,8 +42,10 @@ func parseLLM(_ s: String) -> String? {
 }
 struct LLMModel: Equatable { let key: String, label: String, repo: String }
 func parseModels(_ s: String) -> [LLMModel] {
-    s.split(separator: "\n").compactMap { let f = $0.components(separatedBy: "|"); return f.count == 3 ? LLMModel(key: f[0], label: f[1], repo: f[2]) : nil }
+    s.split(separator: "\n").compactMap { let f = $0.components(separatedBy: "|"); return f.count == 3 && !f[0].isEmpty && !(f[0] + f[2]).contains(where: \.isWhitespace) ? LLMModel(key: f[0], label: f[1], repo: f[2]) : nil }
 }
+/// The first versions of the switch only know the Dutch word.
+func listModels(_ ask: (String) -> String = { run(llmPath, [$0]).out }) -> [LLMModel] { let l = parseModels(ask("list")); return l.isEmpty ? parseModels(ask("lijst")) : l }
 func readLLM() -> String? { parseLLM(run(llmPath, ["status"]).out) }
 
 // MARK: - App
@@ -91,6 +93,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, NSPopoverDeleg
         monitor.start(queue: DispatchQueue(label: "vpn.path"))
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in self?.schedule(6) }
         if !inst.d.done { SettingsWindow.shared.welcome() }
+        BackupModel.shared.reschedule()
         logLine("started")
     }
     let inst = AppSettings.shared
@@ -228,7 +231,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, NSPopoverDeleg
         stats.network = network; stats.ip = ip; stats.busy = busy; stats.allowedDirectly = inst.d.homeRouter.isEmpty || place.kind == "home"
         stats.profile = state.connected ? state.profile : nil
         if stats.llm != llm { stats.tps = nil; stats.tpsError = nil }
-        stats.models = models; stats.llm = llm; stats.llmBusy = llmBusy; stats.chromeStale = chromeStale
+        inst.activeRepo = models.first { $0.key == llm }?.repo ?? ""; stats.models = models; stats.llm = llm; stats.llmBusy = llmBusy; stats.chromeStale = chromeStale
     }
     @objc func clicked() {
         if NSApp.currentEvent?.type == .rightMouseUp { showMenu(); return }
@@ -260,7 +263,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, NSPopoverDeleg
     func refreshLLM() {
         if !llmBusy, hasLLM {
             llmWork.async {
-                let l = readLLM(), ms = parseModels(run(llmPath, ["list"]).out)
+                let l = readLLM(), ms = listModels()
                 DispatchQueue.main.async { if !self.llmBusy { self.models = ms; self.llm = l; self.sync(); self.build() } }
             }
         }
@@ -350,15 +353,15 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, NSPopoverDeleg
     @objc func llmDo(_ i: NSMenuItem) {
         if let k = i.representedObject as? String { llmRun(k) }
     }
-    func llmRun(_ k: String) {
-        guard !llmBusy else { return }
+    func llmRun(_ k: String, done: ((Bool) -> Void)? = nil) {
+        guard !llmBusy else { done?(false); return }
         llmBusy = true; sync()
         llmWork.async {
             let r = run(llmPath, [k]), l = readLLM()
             DispatchQueue.main.async {
                 self.llmBusy = false; self.llm = l; self.sync()
                 logLine("llm \(k): code \(r.code)")
-                if r.code != 0 { self.message(L("Local AI: \(k) failed"), r.out) }
+                if let done { done(r.code == 0) } else if r.code != 0 { self.message(L("Local AI: \(k) failed"), r.out) }
             }
         }
     }
@@ -384,16 +387,19 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, NSPopoverDeleg
             return AnyView(PanelView(s: s.stats, pick: { [weak s] in s?.apply($0) }, llmDo: { [weak s] in s?.llmRun($0) }, more: { [weak s] in s?.showMenu() }, chrome: { [weak s] in s?.restartChrome() }, clean: { [weak s] in s?.cleanUp() }, fw: { [weak s] in s?.firewall() }, chat: nil, wide: nil))
         }
         chat.security.perform = { [weak self] d in
-            switch d { case "vpn": SettingsWindow.shared.present(2); case "system": self?.chat.present(.system); case "firewall": self?.firewall(); default: self?.cleanUp() }
+            switch d { case "vpn": SettingsWindow.shared.present(2); case "system": self?.chat.present(.system); case "firewall": self?.firewall(); case "s3backup": self?.backup(); default: self?.cleanUp() }
         }
+        BenchmarkModel.shared.switchTo = { [weak self] k, r in self?.llmRun(k, done: r) ?? r(false) }; BenchmarkModel.shared.active = { [weak self] in self?.llm }
         chat.extraTools = [
+            ToolTile(icon: "speedometer", title: L("AI benchmark"), explanation: L("Find the best model")) { [weak self] in self?.chat.dismiss(); self?.benchmark() },
+            ToolTile(icon: "externaldrive.badge.icloud", title: L("Backup"), explanation: L("Encrypted, to your own storage")) { [weak self] in self?.chat.dismiss(); self?.backup() },
             ToolTile(icon: "shield.lefthalf.filled", title: "Firewall", explanation: L("Rules and connections")) { [weak self] in self?.chat.dismiss(); self?.firewall() },
             ToolTile(icon: "trash", title: L("Clean up"), explanation: L("Free up space")) { [weak self] in self?.chat.dismiss(); self?.cleanUp() },
             ToolTile(icon: "stethoscope", title: L("Connections"), explanation: L("Test your networks")) { [weak self] in self?.test() },
             ToolTile(icon: "arrow.clockwise", title: L("Flush DNS"), explanation: L("Asks for your password")) { [weak self] in self?.flushDNS() }]
         if hasChrome { chat.extraTools.append(ToolTile(icon: "macwindow.on.rectangle", title: L("Restart Chrome"), explanation: L("Keeps your tabs")) { [weak self] in self?.chat.dismiss(); self?.restartChrome() }) }
     }
-    func applicationWillTerminate(_ n: Notification) { if chat.memos.isRecording { chat.memos.stop() }; chat.stickies.writeAll() }
+    func applicationWillTerminate(_ n: Notification) { if chat.memos.isRecording { chat.memos.stop() }; chat.stickies.writeAll(); BackupModel.shared.stop() }
     @objc func newSticky() { chat.stickies.new() }
     @objc func memo() { chat.memos.switchTo() }
     @objc func openPart(_ i: NSMenuItem) { if let o = (i.representedObject as? String).flatMap(Feature.init) { chat.present(o) } }
@@ -407,6 +413,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, NSPopoverDeleg
     @objc func openChat() { popover.close(); chat.choose(.chat) }
     @objc func firewall() { popover.close(); FirewallWindow.shared.show() }
     @objc func cleanUp() { popover.close(); CleanWindow.shared.show() }
+    @objc func backup() { popover.close(); ToolWindow.show("backup", L("Backup"), NSSize(width: 600, height: 640), BackupView(m: .shared)) }
+    @objc func benchmark() { popover.close(); BenchmarkModel.shared.load(); ToolWindow.show("benchmark", L("AI benchmark"), NSSize(width: 640, height: 660), BenchmarkView(m: .shared)) }
     @objc func quit() { NSApp.terminate(nil) }
     @objc func openLog() { NSWorkspace.shared.open(logURL) }
     @objc func copyIP() {
@@ -490,7 +498,7 @@ if CommandLine.arguments.contains("--self-test") {
     let td = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     let saved = try? Tabs.save(tw, in: td), mode = saved.flatMap { try? FileManager.default.attributesOfItem(atPath: $0.path)[.posixPermissions] as? Int }
     let pm = PickModel(tw, already: ["https://b.nl/"])
-    for (n, ok) in languageTest() + vpnTest() + settingsTest() + cleanerTest() + firewallTest() + chatTest() + stripTest() + appleTest() + securityTest() + windowTest() + botTest() + plannerTest() + stickyTest() + utilitiesTest() + voiceTest() + attachmentTest() + [("read model list", parseModels("standaard|Gemma · 4-bit|a/b\nx") == [LLMModel(key: "standaard", label: "Gemma · 4-bit", repo: "a/b")]), ("save tabs and read them back", saved != nil), ("file readable only by you", mode == 0o600),
+    for (n, ok) in languageTest() + vpnTest() + settingsTest() + cleanerTest() + firewallTest() + chatTest() + stripTest() + appleTest() + securityTest() + windowTest() + botTest() + backupTest() + benchmarkTest() + plannerTest() + stickyTest() + utilitiesTest() + voiceTest() + attachmentTest() + [("model switch: Dutch word too", listModels { $0 == "lijst" ? "a|b|c" : "  llm lijst   key|label|model-id (for the app)" }.count == 1 && listModels { $0 == "list" ? "a|b|c" : "" }.count == 1), ("read model list", parseModels("standaard|Gemma · 4-bit|a/b\nx") == [LLMModel(key: "standaard", label: "Gemma · 4-bit", repo: "a/b")]), ("save tabs and read them back", saved != nil), ("file readable only by you", mode == 0o600),
                     ("selection skips open tabs", pm.selected == [[tw[0][0]], tw[1]])] { if !ok { bad += 1 }; print(ok ? "ok  " : "FAIL", n) }
     try? FileManager.default.removeItem(at: td)
     print("live:", readPlace(), readState(), readIP()); print(testAll())
@@ -501,7 +509,7 @@ if let i = CommandLine.arguments.firstIndex(of: "--picture"), CommandLine.argume
     let s = Stats(), st = readState(); s.network = L("You are home"); s.ip = readIP(); s.profile = st.profile
     if CommandLine.arguments.contains("--bare") { s.hasAI = false }
     if CommandLine.arguments.contains("--ai-example") { s.llm = "unrestricted"; s.tps = 45.3 }
-    s.models = parseModels(run(llmPath, ["list"]).out)
+    s.models = listModels()
     s.start(); RunLoop.main.run(until: Date().addingTimeInterval(9)); s.stop()
     exit(MainActor.assumeIsolated { renderPanel(s, to: CommandLine.arguments[i + 1]) } ? 0 : 1)
 }
@@ -554,6 +562,41 @@ if CommandLine.arguments.contains("--keys-test") {      // sends events to its o
     exit(problem == 0 ? 0 : 1)
 }
 
+if let i = CommandLine.arguments.firstIndex(of: "--backup-test"), CommandLine.arguments.count > i + 2 {      // <address> <empty folder>; keys from AIPT_KEY and AIPT_SECRET. Real storage, own bucket, nothing in the Keychain
+    var b = BackupSettings(); b.url = CommandLine.arguments[i + 1]; b.key = ProcessInfo.processInfo.environment["AIPT_KEY"] ?? ""; b.bucket = "aipt-test-\(UUID().uuidString.prefix(8).lowercased())"
+    let dir = URL(fileURLWithPath: CommandLine.arguments[i + 2]), fm = FileManager.default, from = dir.appendingPathComponent("from"), secret = ProcessInfo.processInfo.environment["AIPT_SECRET"] ?? ""
+    var problem = 0; func ok(_ n: String, _ g: Bool, _ x: String = "") { if !g { problem += 1 }; print(g ? "ok  " : "FAIL", n, x) }
+    let done = DispatchSemaphore(value: 0); Task.detached { do { try await Restic.install() } catch { print(error.localizedDescription) }; done.signal() }; done.wait()
+    ok("restic is there", fm.isExecutableFile(atPath: Restic.path))
+    try? fm.createDirectory(at: from.appendingPathComponent("node_modules"), withIntermediateDirectories: true)
+    var data = Data(count: 30_000_000); data.withUnsafeMutableBytes { arc4random_buf($0.baseAddress!, $0.count) }
+    try? data.write(to: from.appendingPathComponent("big é.bin")); try? Data("first".utf8).write(to: from.appendingPathComponent("a.txt")); try? Data("x".utf8).write(to: from.appendingPathComponent("node_modules/x"))
+    let r = Restic(settings: b, secret: secret, password: "right"); var seen = 0.0
+    ok("wrong secret is refused", Restic(settings: b, secret: "wrong", password: "right").connect().map { print("    ", $0) } != nil)
+    ok("creates the backup", r.connect() == nil, r.connect() ?? ""); ok("connects again", r.connect() == nil)
+    ok("wrong recovery key is refused", Restic(settings: b, secret: secret, password: "wrong").connect() == L("This storage already has a backup with another recovery key. Enter that key below."))
+    let one = r.backup([from.path]) { seen = max(seen, $0) }; ok("first backup", one.problem == nil && one.files == 2 && one.added > 29e6 && seen > 0, "\(one)")
+    try? Data("second".utf8).write(to: from.appendingPathComponent("a.txt"))
+    let two = r.backup([from.path]) { _ in }; ok("second backup sends only the change", two.problem == nil && two.added < 1e6, "\(two)")
+    let l = r.snapshots(); ok("two backups", l.count == 2); ok("check", r.verify() == nil)
+    let to = dir.appendingPathComponent("to"); ok("restore the first", r.restore(l.last?.id ?? "", to: to.path) == nil)
+    let back = (fm.enumerator(at: to, includingPropertiesForKeys: nil)?.compactMap { $0 as? URL } ?? []).first { $0.lastPathComponent == "a.txt" }?.deletingLastPathComponent() ?? to
+    ok("restored files are the same", (try? Data(contentsOf: back.appendingPathComponent("big é.bin"))) == data && (try? String(contentsOf: back.appendingPathComponent("a.txt"), encoding: .utf8)) == "first" && !fm.fileExists(atPath: back.appendingPathComponent("node_modules").path))
+    // restic also keeps the very first one as long as there is less than a full series.
+    let three = r.backup([from.path]) { _ in }, all = r.snapshots(); ok("tidying keeps the latest and the first", three.problem == nil && all.count == 3 && r.tidy() == nil && r.snapshots().map(\.id) == [all[0].id, all[2].id])
+    b.url = "http://127.0.0.1:9"; ok("unreachable storage", Restic(settings: b, secret: secret, password: "right").connect().map { print("    ", $0) } != nil)
+    exit(problem == 0 ? 0 : 1)
+}
+
+if CommandLine.arguments.contains("--benchmark-test") {      // really switches between the models of `llm` and puts the old one back
+    AppSettings.shared.d.ai = "llm"; let m = BenchmarkModel.shared; m.results = []
+    m.active = { readLLM() }; m.switchTo = { k, r in DispatchQueue.global().async { let c = run(llmPath, [k]).code; DispatchQueue.main.async { r(c == 0) } } }
+    func wait(_ t: Double, _ done: () -> Bool) { let until = Date().addingTimeInterval(t); while Date() < until, !done() { RunLoop.main.run(until: Date().addingTimeInterval(0.1)) } }
+    let before = readLLM(), b = Date(); m.load(); wait(5) { !m.models.isEmpty }; print("models:", m.models.map(\.id)); m.start(); wait(400) { m.busy.isEmpty }
+    for r in m.results { print(r, "\n   ", Bench.issue(r)?.absoluteString.prefix(110) ?? "FAIL") }
+    print(m.notice, String(format: "%.0fs", Date().timeIntervalSince(b)), readLLM() == before ? "ok   same model as before: \(before ?? "none")" : "FAIL model changed"); exit(0)
+}
+
 if CommandLine.arguments.contains("--ai-test") {      // real questions to the model (Apple's, or the running `llm`), in Dutch and English; use AIPT_DATA and AIPT_SETTINGS for separate data
     AppSettings.shared.d.ai = CommandLine.arguments.contains("llm") ? "llm" : "apple"
     let m = ChatModel(); m.appTool = { n, a, reply in print("   [\(n)] \(a)"); reply(n == "calendar_read" ? "2026-12-24 10:00-11:00: Dentist" : n == "tasks_read" ? "No open tasks." : "Task added.") }
@@ -581,8 +624,22 @@ if let i = CommandLine.arguments.firstIndex(of: "--capture"), CommandLine.argume
         w.present(t); photo("inst\(t)")
         // The content must fit the window exactly, otherwise the sides are cut off.
         if let v = NSApp.windows.first(where: { $0.contentViewController is NSTabViewController }), let c = (v.contentViewController as? NSTabViewController)?.tabViewItems[t].viewController?.view {
-            print("window \(t):", c.frame.width == v.contentLayoutRect.width && c.frame.width >= SettingsWindow.size.width ? "ok  " : "FAIL", Int(c.frame.width), Int(v.contentLayoutRect.width), Int(v.contentLayoutRect.height))
+            print("window \(t):", c.frame.width == v.contentLayoutRect.width && c.frame.width >= SettingsWindow.smallest.width ? "ok  " : "FAIL", Int(c.frame.width), Int(v.contentLayoutRect.width), Int(v.contentLayoutRect.height))
+            // Larger and smaller, and the size stays when you switch tabs.
+            for s in [NSSize(width: 860, height: 760), SettingsWindow.smallest] {
+                v.setContentSize(s); wait(0.2); let a = v.frame.size; w.present((t + 1) % 4); wait(0.5); w.present(t); wait(0.5)
+                print("window \(t) resized:", v.frame.size == a && c.frame.width == v.contentLayoutRect.width ? "ok  " : "FAIL", Int(v.frame.width), Int(v.frame.height)); if t == 0 { photo("inst0-\(Int(s.width))") }
+            }
+            v.setContentSize(SettingsWindow.size); wait(0.2)
         }
+    }
+    if !own {
+        let b = BenchmarkModel.shared, k = BackupModel.shared
+        b.models = [BenchModel(id: "org/model-4bit", name: "Model · 4-bit", key: "standard"), BenchModel(id: "org/model-heretic-4bit", name: "Model Heretic · 4-bit", key: "unrestricted")]; b.chosen = Set(b.models.map(\.id))
+        b.results = [BenchResult(model: "org/model-heretic-4bit", uncensored: true, chip: "Apple M2 Pro", memory: 16, macOS: 27, speed: 44, quality: 92, open: 100, temperature: 0.2)]
+        ToolWindow.show("benchmark", L("AI benchmark"), NSSize(width: 640, height: 760), BenchmarkView(m: b)); photo("benchmark"); NSApp.keyWindow?.close()
+        ToolWindow.show("backup", L("Backup"), NSSize(width: 600, height: 700), BackupView(m: k)); photo("backup0")
+        m.i.d.backup.url = "http://192.168.1.10:9000"; m.i.d.backup.key = "key"; m.i.d.backup.ready = true; k.snapshots = [Snapshot(id: "a", date: Date(), folders: [])]; k.chosen = "a"; k.notice = L("The backup is intact."); photo("backup1"); NSApp.keyWindow?.close()
     }
     if CommandLine.arguments.contains("--panel") {
         if !own { m.i.d.windows = true }

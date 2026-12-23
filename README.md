@@ -16,6 +16,8 @@
 | **Voice memos** | Recorded and transcribed on your Mac. |
 | **Security** | VPN, firewall, backup, disk encryption, updates and screen lock checked in one place. |
 | **Tools** | Keep awake, colour picker, text from screen, clean-up, firewall, connection test, Chrome tab backup. |
+| **Backup** | Encrypted backups to your own S3-compatible storage (RustFS, MinIO, Backblaze B2, Cloudflare R2, Amazon S3 and others), with restore and check. Can set up RustFS with Docker on your own server. |
+| **AI benchmark** | Compares the local models on your Mac on speed, 12 small tasks and openness, finds the best setting and puts your own model back. |
 | **Windows** (optional) | Place windows on halves and quarters with shortcuts. |
 | **VPN profiles** (optional) | Switch [NetBird](https://netbird.io) profiles, manually or when your network changes. |
 
@@ -28,6 +30,10 @@ Turn off what you do not need and drag the tabs into your own order in Settings.
 - API keys are stored in the macOS Keychain, never in a file or log.
 
 More in [PRIVACY.md](PRIVACY.md).
+
+## Shared benchmark results
+
+You can share a result as a GitHub issue; the app fills it in, you send it. Other users can let the app read those issues to see which default and uncensored models work well on a Mac like theirs. Closing an issue removes that result for everyone. A setting is only applied automatically after three people shared results for that model, and never over your own choice.
 
 ## Install
 
@@ -47,7 +53,7 @@ Then:
 
 ## How it is built
 
-- **App** (`Sources/`): Swift and SwiftUI, no third-party packages. On macOS 26 and later it uses Liquid Glass.
+- **App** (`Sources/`): Swift and SwiftUI, no third-party packages. Backups use [restic](https://restic.net) (BSD licence), downloaded on first use and checked against a fixed checksum. On macOS 26 and later it uses Liquid Glass.
 - **Engine** (`engine/`): a small Rust program on the [Laravel AI SDK for Rust](https://laravel.com/rust/docs). It keeps the conversations, runs the tools and guards the permissions. It talks to the app over stdin/stdout, opens no port and runs only while the app does.
 
 ## Roadmap
