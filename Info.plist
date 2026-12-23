@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>en</string>
+	<key>CFBundleExecutable</key>
+	<string>AIPowerTools</string>
+	<key>CFBundleIconFile</key>
+	<string>AppIcon</string>
+	<key>CFBundleIdentifier</key>
+	<string>io.github.ahamris.ai-powertools</string>
+	<key>CFBundleLocalizations</key>
+	<array>
+		<string>en</string>
+		<string>nl</string>
+	</array>
+	<key>CFBundleName</key>
+	<string>AI PowerTools</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>3.3</string>
+	<key>CFBundleVersion</key>
+	<string>11</string>
+	<key>LSApplicationCategoryType</key>
+	<string>public.app-category.productivity</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>14.0</string>
+	<key>LSUIElement</key>
+	<true/>
+	<key>NSAppleEventsUsageDescription</key>
+	<string>Used to save and restore your Chrome tabs.</string>
+	<key>NSCalendarsFullAccessUsageDescription</key>
+	<string>Used to show your events. Nothing is changed.</string>
+	<key>NSDocumentsFolderUsageDescription</key>
+	<string>Used for your notes, sticky notes and voice memos.</string>
+	<key>NSDownloadsFolderUsageDescription</key>
+	<string>Used to find old installers in Downloads.</string>
+	<key>NSHumanReadableCopyright</key>
+	<string>© 2026 ahamris. Free for private use.</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Used to test the connections you add in Settings.</string>
+	<key>NSLocationUsageDescription</key>
+	<string>Used to show the name of your Wi-Fi network. Your location is never stored or sent.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Used to show the name of your Wi-Fi network. Your location is never stored or sent.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Used to talk to the assistant and record memos. Audio stays on this Mac.</string>
+	<key>NSRemindersFullAccessUsageDescription</key>
+	<string>Used to show, add and complete your tasks.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Used to turn your voice into text. This happens on this Mac only.</string>
+</dict>
+</plist>

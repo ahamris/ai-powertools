@@ -1,0 +1,10 @@
+NSLocationWhenInUseUsageDescription = "Nodig om de naam van je wifi te tonen. Je locatie wordt niet opgeslagen of verstuurd.";
+NSLocationUsageDescription = "Nodig om de naam van je wifi te tonen. Je locatie wordt niet opgeslagen of verstuurd.";
+NSLocalNetworkUsageDescription = "Nodig om de verbindingen te testen die je bij Instellingen toevoegt.";
+NSAppleEventsUsageDescription = "Nodig om je Chrome-tabbladen op te slaan en terug te zetten.";
+NSCalendarsFullAccessUsageDescription = "Nodig om je afspraken te tonen. Er wordt niets gewijzigd.";
+NSRemindersFullAccessUsageDescription = "Nodig om je taken te tonen, toe te voegen en af te vinken.";
+NSMicrophoneUsageDescription = "Nodig om met de assistent te praten en memo's op te nemen. Geluid blijft op deze Mac.";
+NSSpeechRecognitionUsageDescription = "Nodig om je stem in tekst om te zetten. Dat gebeurt alleen op deze Mac.";
+NSDocumentsFolderUsageDescription = "Nodig voor je notities, post-its en memo's.";
+NSDownloadsFolderUsageDescription = "Nodig om oude installatiebestanden in Downloads te vinden.";

@@ -1,0 +1,8 @@
+AI PowerTools (macOS 14 or later)
+
+1. Drag AI PowerTools to the Applications folder and open it.
+2. If macOS blocks it the first time: System Settings > Privacy & Security,
+   scroll down and click "Open Anyway".
+3. Follow the welcome screen. The icon appears in the menu bar.
+
+Free for private use. Business use: see LICENSE.md in the repository.

@@ -1,0 +1,14 @@
+# Contributing
+
+Bug reports and small, focused changes are welcome. By submitting a change you accept section 4 of [LICENSE.md](LICENSE.md).
+
+1. `./build.sh test` builds everything and runs all tests without installing.
+2. Text shown to the user is written in English inside `L("…")`, with a Dutch translation in `nl.lproj/Localizable.strings`. `python3 translations.py check` finds missing ones; `python3 translations.py list` shows text that is not wrapped. The engine has its few texts in `l("Dutch", "English")`.
+3. A new language is a new `<language>.lproj` folder, plus its code in `Info.plist` and `translations.py`.
+
+## Rules of the house
+
+- Nothing leaves the Mac without the user turning it on.
+- The assistant asks before it changes anything. New tools that change something need `ask_approval` in `engine/src/tools.rs`, and a right in `group`.
+- No background work while nothing is visible.
+- No new dependency for something macOS already does.
