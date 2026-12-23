@@ -295,3 +295,37 @@ fn until(rx: &Receiver<Value>, t: &str) -> Value {
     let g = d.list("").unwrap(); assert_eq!(g[0]["title"], "Morning: What is on today?");
     assert_eq!(d.messages(g[0]["id"].as_i64().unwrap()).unwrap()[0]["bot"], "b1");
 }
+
+
+// Sprint 01A: storage diagnostics and reopen must work without changing user data.
+#[test]
+fn storage_open_reports_the_failed_directory() {
+    let p = tmp();
+    let blocker = p.join("not-a-directory");
+    std::fs::write(&blocker, b"fixture").unwrap();
+    let target = blocker.join("Assistant");
+    let err = db::Db::open(&target).err().expect("invalid data path must fail");
+    assert!(err.contains(&target.display().to_string()), "missing storage path: {err}");
+    std::fs::remove_dir_all(p).unwrap();
+}
+
+#[test]
+fn storage_reopen_preserves_history_and_private_modes() {
+    use std::os::unix::fs::PermissionsExt;
+    let p = tmp();
+    let map = p.join("Assistant");
+    let id;
+    let msg = json!({"role":"user","content":"storage regression"});
+    {
+        let d = db::Db::open(&map).unwrap();
+        id = d.new("storage regression").unwrap();
+        d.save(id, &msg).unwrap();
+    }
+    {
+        let d = db::Db::open(&map).unwrap();
+        assert_eq!(d.messages(id).unwrap(), vec![msg]);
+        assert_eq!(std::fs::metadata(&map).unwrap().permissions().mode() & 0o777, 0o700);
+        assert_eq!(std::fs::metadata(map.join("conversations.sqlite")).unwrap().permissions().mode() & 0o777, 0o600);
+    }
+    std::fs::remove_dir_all(p).unwrap();
+}
