@@ -1,14 +1,14 @@
 # AI PowerTools
 
-**A calm AI toolbox at the edge of your screen.** Chat, bots, calendar, tasks, notes, voice memos and system tools in one native panel. Self-hosted by design: no account, no server of ours, no analytics.
+**Where human and AI work as one.** One place to work with your tools, data and AI. The current native beta brings chat, bots, calendar, tasks, notes, voice memos and system tools together in an edge panel. The destination is a full workspace where you can ask for real, editable deliverables — not merely advice. Local-first by design: no mandatory account, no server of ours, no analytics.
 
 > Runs on **macOS 14 or later** today. Windows and Linux are on the [roadmap](#roadmap), not available yet.
 
-## What it does
+## What the current beta does
 
 | Feature | Details |
 |---|---|
-| **Chat** | Works with Apple Intelligence or another model on your own Mac, or with your own API key for ChatGPT (OpenAI), Claude, Gemini or Grok. Searches your notes, reads your calendar, adds tasks. Always asks before it changes something. |
+| **Chat** | Works with Apple Intelligence or another model on your own Mac, or with your own API key for ChatGPT (OpenAI), Claude, Gemini or Grok. Searches your notes, reads your calendar, adds tasks. Requests approval for many actions; see the privacy documentation and planned reliability review. |
 | **Bots** | Make your own assistants with a fixed task, an optional first question and only the rights you give them. A bot starts when you click it, never by itself. |
 | **Dashboard** | Your next appointments, today's tasks, security and bots, plus CPU, GPU, memory, disk, network and battery. |
 | **Calendar and Tasks** | Your existing Calendar and Reminders, one click away. |
@@ -50,11 +50,19 @@ Then:
 - **App** (`Sources/`): Swift and SwiftUI, no third-party packages. On macOS 26 and later it uses Liquid Glass.
 - **Engine** (`engine/`): a small Rust program on the [Laravel AI SDK for Rust](https://laravel.com/rust/docs). It keeps the conversations, runs the tools and guards the permissions. It talks to the app over stdin/stdout, opens no port and runs only while the app does.
 
-## Roadmap
+## Roadmap (not shipped)
 
-- Connect your own tools through MCP
-- Mail (IMAP), with passwords in the Keychain
-- Windows and Linux. The engine is written in Rust; the interface and the system tools are macOS code and have to be built separately for each platform.
+Quick to market: stabilize the existing beta and ship small independently usable blocks. No complete workspace rewrite is required before the first verified release.
+
+- Stabilize storage, upgrade permissions and AI quality.
+- Full desktop workspace, with the edge panel as optional quick access.
+- Composable blocks and shared object catalog.
+- Create real editable PowerPoint presentations from chat; later documents and spreadsheets.
+- Docling.rs document conversion and searchable knowledge; SIP phone and local transcription.
+- Connect your own tools through MCP; mail integration.
+- Windows and Linux through shared Rust core and platform adapters; desktop shell selection requires a separate design decision and platform tests.
+
+Follow [the beta epic](https://github.com/ahamris/ai-powertools/issues/1), [product direction](docs/PRODUCT.md), [target architecture](docs/ARCHITECTURE.md), [sprint plan](docs/SPRINTS.md), [current status](docs/STATUS.md) and [changelog](CHANGELOG.md). Planned features are not part of the current beta until verified and released.
 
 ## License
 
