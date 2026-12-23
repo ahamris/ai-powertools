@@ -329,3 +329,18 @@ fn storage_reopen_preserves_history_and_private_modes() {
     }
     std::fs::remove_dir_all(p).unwrap();
 }
+
+
+#[test]
+fn storage_does_not_change_permissions_of_non_database_directory() {
+    use std::os::unix::fs::PermissionsExt;
+    let p = tmp();
+    let map = p.join("Assistant");
+    let wrong = map.join("conversations.sqlite");
+    std::fs::create_dir_all(&wrong).unwrap();
+    std::fs::set_permissions(&wrong, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let err = db::Db::open(&map).err().expect("directory cannot be a database");
+    assert!(err.contains("expected a regular file"), "{err}");
+    assert_eq!(std::fs::metadata(&wrong).unwrap().permissions().mode() & 0o777, 0o755);
+    std::fs::remove_dir_all(p).unwrap();
+}
