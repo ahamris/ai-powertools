@@ -22,3 +22,5 @@ Last updated: 2026-12-23. Code baseline inspected: 0ad52d3a39faf09498c66459af619
 - For each following sprint: append issue, start/end SHA, PR, implementation summary, exact test results, artifacts, acceptance status and next action.
 
 Status vocabulary: planned, implemented, experimental, verified, released, blocked. Implementation is not synonymous with verification or release.
+
+- Sprint 00 refinement: owner-approved tagline “Where human and AI work as one.”; stable Mac beta first, independently usable thin blocks afterwards. Full workspace/catalog/runtime are evolutionary and not preconditions. No application changes or new test evidence.
