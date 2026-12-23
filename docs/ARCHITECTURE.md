@@ -2,6 +2,10 @@
 
 Status: proposed design; no runtime migration yet. Existing SwiftUI shell and Rust engine remain intact during beta stabilization.
 
+## Incremental delivery rule
+
+This target architecture is not a release prerequisite. Start with a simple typed action and managed local file result using the existing engine/chat. Add only the metadata needed to reliably reopen that artifact; use migrations to evolve the shared catalog. A durable generic job engine/registry is deferred until multiple real blocks need the abstraction. Keep the existing desktop panels and introduce a minimal workspace window independently. Every abstraction must serve a functioning user-facing block, not delay the first release.
+
 ## Boundaries
 
 - Desktop shell: existing edge panel, then full workspace; cross-platform shell choice behind an ADR after proof of feasibility. OS-specific services remain adapters; no three independent core engines.
