@@ -1,0 +1,35 @@
+name: Engine tests
+on:
+  pull_request:
+    paths:
+      - 'engine/**'
+      - '.github/workflows/engine-tests.yml'
+  push:
+    branches:
+      - main
+      - fix/sprint-01a-storage-diagnostics
+    paths:
+      - 'engine/**'
+      - '.github/workflows/engine-tests.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  engine:
+    runs-on: macos-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: engine
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Toolchain
+        run: |
+          rustc --version
+          cargo --version
+      - name: Storage regressions
+        run: cargo test --locked storage_ -- --nocapture
+      - name: Engine regression suite
+        run: cargo test --locked
