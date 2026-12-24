@@ -1,27 +1,18 @@
 use rusqlite::{params, Connection};
 use serde_json::{json, Value};
-use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
 pub struct Db(Connection);
 fn e(x: rusqlite::Error) -> String { format!("Conversations: {x}") }
+pub const STORE: crate::storage::Store = crate::storage::Store { file: "conversations.sqlite", steps: &[
+    // 1: as in 3.5 and earlier, which had no version number.
+    "CREATE TABLE IF NOT EXISTS conversation(id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, modified INTEGER NOT NULL);
+     CREATE TABLE IF NOT EXISTS message(id INTEGER PRIMARY KEY, conversation INTEGER NOT NULL REFERENCES conversation(id) ON DELETE CASCADE, role TEXT NOT NULL, text TEXT NOT NULL, json TEXT NOT NULL);
+     CREATE INDEX IF NOT EXISTS message_conversation ON message(conversation);",
+] };
 
 impl Db {
-    pub fn open(map: &Path) -> Result<Self, String> {
-        std::fs::create_dir_all(map).map_err(|x| x.to_string())?;
-        let _ = std::fs::set_permissions(map, std::fs::Permissions::from_mode(0o700));
-        let path = map.join("conversations.sqlite");
-        let c = Connection::open(&path).map_err(e)?;
-        let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
-        c.busy_timeout(std::time::Duration::from_secs(5)).map_err(e)?;
-        c.execute_batch(
-            "PRAGMA foreign_keys=ON;
-             CREATE TABLE IF NOT EXISTS conversation(id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, modified INTEGER NOT NULL);
-             CREATE TABLE IF NOT EXISTS message(id INTEGER PRIMARY KEY, conversation INTEGER NOT NULL REFERENCES conversation(id) ON DELETE CASCADE, role TEXT NOT NULL, text TEXT NOT NULL, json TEXT NOT NULL);
-             CREATE INDEX IF NOT EXISTS message_conversation ON message(conversation);",
-        ).map_err(e)?;
-        Ok(Db(c))
-    }
+    pub fn open(map: &Path) -> Result<Self, String> { crate::storage::open(map, &STORE).map(Db) }
     pub fn new(&self, ask: &str) -> Result<i64, String> {
         let line = ask.split_whitespace().collect::<Vec<_>>().join(" ");
         let mut title: String = line.chars().take(60).collect();

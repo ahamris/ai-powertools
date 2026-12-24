@@ -4,6 +4,7 @@ mod db;
 mod extend;
 mod memory;
 mod model;
+mod storage;
 mod tools;
 
 use serde_json::{json, Value};
@@ -264,7 +265,16 @@ fn main() {
         llm: home.join(".local/bin/llm"),
         home,
     };
-    if std::env::args().any(|a| a == "--mcp") {
+    let args: Vec<String> = std::env::args().collect();
+    if let Some(i) = args.iter().position(|a| a == "--restore") {      // see docs/STORAGE.md
+        let r = storage::STORES.iter().find(|s| Some(s.0) == args.get(i + 1).map(String::as_str)).ok_or("Use: --restore conversations|memory".into()).and_then(|s| storage::restore(&cfg.map, s.1));
+        match r {
+            Ok((from, aside)) => { println!("Restored from {}", from.display()); if let Some(a) = aside { println!("What was there is now {}", a.display()); } }
+            Err(e) => { eprintln!("{e}"); std::process::exit(1) }
+        }
+        return;
+    }
+    if args.iter().any(|a| a == "--mcp") {
         use std::io::Write;
         let mut client = "mcp".to_string();
         for line in std::io::stdin().lock().lines().map_while(Result::ok) {

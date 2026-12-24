@@ -2,11 +2,18 @@
 use crate::l;
 use rusqlite::{params, Connection, Row};
 use serde_json::{json, Value};
-use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
 pub const KINDS: [&str; 4] = ["fact", "preference", "howto", "decision"];
 pub struct Memory(Connection);
+pub const STORE: crate::storage::Store = crate::storage::Store { file: "memory.sqlite", steps: &[
+    // 1: as in 3.5, which had no version number.
+    "CREATE TABLE IF NOT EXISTS memory(id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL DEFAULT 'fact', text TEXT NOT NULL COLLATE NOCASE UNIQUE, source TEXT NOT NULL, private INTEGER NOT NULL DEFAULT 0, pinned INTEGER NOT NULL DEFAULT 0, pending INTEGER NOT NULL DEFAULT 0, created INTEGER NOT NULL);
+     CREATE VIRTUAL TABLE IF NOT EXISTS memory_fts USING fts5(text, content='memory', content_rowid='id', tokenize='unicode61 remove_diacritics 2');
+     CREATE TRIGGER IF NOT EXISTS memory_ai AFTER INSERT ON memory BEGIN INSERT INTO memory_fts(rowid,text) VALUES(new.id,new.text); END;
+     CREATE TRIGGER IF NOT EXISTS memory_ad AFTER DELETE ON memory BEGIN INSERT INTO memory_fts(memory_fts,rowid,text) VALUES('delete',old.id,old.text); END;
+     CREATE TRIGGER IF NOT EXISTS memory_au AFTER UPDATE OF text ON memory BEGIN INSERT INTO memory_fts(memory_fts,rowid,text) VALUES('delete',old.id,old.text); INSERT INTO memory_fts(rowid,text) VALUES(new.id,new.text); END;",
+] };
 fn e(x: rusqlite::Error) -> String { format!("Memory: {x}") }
 fn item(r: &Row) -> rusqlite::Result<Value> {
     Ok(json!({"id":r.get::<_,i64>(0)?,"kind":r.get::<_,String>(1)?,"text":r.get::<_,String>(2)?,"source":r.get::<_,String>(3)?,"private":r.get::<_,bool>(4)?,"pinned":r.get::<_,bool>(5)?,"pending":r.get::<_,bool>(6)?,"created":r.get::<_,i64>(7)?}))
@@ -20,18 +27,7 @@ fn fts(q: &str) -> String {
 }
 impl Memory {
     pub fn open(map: &Path) -> Result<Self, String> {
-        std::fs::create_dir_all(map).map_err(|x| x.to_string())?;
-        let path = map.join("memory.sqlite");
-        let mut c = Connection::open(&path).map_err(e)?;
-        let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
-        c.busy_timeout(std::time::Duration::from_secs(5)).map_err(e)?;
-        c.execute_batch(
-            "CREATE TABLE IF NOT EXISTS memory(id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL DEFAULT 'fact', text TEXT NOT NULL COLLATE NOCASE UNIQUE, source TEXT NOT NULL, private INTEGER NOT NULL DEFAULT 0, pinned INTEGER NOT NULL DEFAULT 0, pending INTEGER NOT NULL DEFAULT 0, created INTEGER NOT NULL);
-             CREATE VIRTUAL TABLE IF NOT EXISTS memory_fts USING fts5(text, content='memory', content_rowid='id', tokenize='unicode61 remove_diacritics 2');
-             CREATE TRIGGER IF NOT EXISTS memory_ai AFTER INSERT ON memory BEGIN INSERT INTO memory_fts(rowid,text) VALUES(new.id,new.text); END;
-             CREATE TRIGGER IF NOT EXISTS memory_ad AFTER DELETE ON memory BEGIN INSERT INTO memory_fts(memory_fts,rowid,text) VALUES('delete',old.id,old.text); END;
-             CREATE TRIGGER IF NOT EXISTS memory_au AFTER UPDATE OF text ON memory BEGIN INSERT INTO memory_fts(memory_fts,rowid,text) VALUES('delete',old.id,old.text); INSERT INTO memory_fts(rowid,text) VALUES(new.id,new.text); END;",
-        ).map_err(e)?;
+        let mut c = crate::storage::open(map, &STORE)?;
         // Earlier versions kept one fact per line in a text file. Taken over once; the file stays as a copy.
         let old = map.join("Memory.md");
         if let Ok(t) = std::fs::read_to_string(&old) {

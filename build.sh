@@ -16,6 +16,7 @@ for p in "${P[@]}"; do wait "$p"; done
 lipo -create build/AIPowerTools-{arm64,x86_64} -output build/AIPowerTools
 lipo -create engine/target/{aarch64,x86_64}-apple-darwin/release/$BIN -output build/$BIN
 perl -0777 -pi -e 's{\Q$ENV{HOME}\E}{"~" . "/" x (length($ENV{HOME}) - 1)}ge' build/$BIN 2>/dev/null   # no home folder name in the shipped file
+codesign --force --sign - build/$BIN 2>/dev/null   # that edit breaks the signature; macOS stops a program with a broken one
 
 sign() { if [ -n "${SIGN_ID:-}" ]; then codesign --force --options runtime --timestamp --entitlements entitlements.plist --sign "$SIGN_ID" "$1"; else codesign --force --sign - "$1"; fi; }
 bundle() {   # $1 = target app

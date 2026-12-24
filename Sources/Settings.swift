@@ -37,8 +37,16 @@ final class AppSettings: ObservableObject {
     var modified: (SettingsData) -> Void = { _ in }
     private let file = URL(fileURLWithPath: ProcessInfo.processInfo.environment["AIPT_SETTINGS"] ?? map + "/Settings.json")
     init() {
-        d = (try? Data(contentsOf: file)).flatMap(Self.read) ?? SettingsData()
+        d = Self.load(file)
         withKey = Set(Provider.allCases.filter { APIKeyStore.exists($0.rawValue) }.map(\.rawValue))
+    }
+    /// A file that cannot be read is set aside first; otherwise the next change would overwrite the user's bots and choices.
+    static func load(_ f: URL) -> SettingsData {
+        guard FileManager.default.fileExists(atPath: f.path) else { return SettingsData() }
+        if let d = (try? Data(contentsOf: f)).flatMap(read) { return d }
+        let to = f.deletingPathExtension().lastPathComponent + " (unreadable \(Int(Date().timeIntervalSince1970))).json"
+        do { try FileManager.default.moveItem(at: f, to: f.deletingLastPathComponent().appendingPathComponent(to)); logLine("settings: unreadable, kept as \(to)") } catch { logLine("settings: \(error.localizedDescription)") }
+        return SettingsData()
     }
     /// Missing fields get their default value, so an older file keeps working.
     static func read(_ data: Data) -> SettingsData? {
@@ -379,7 +387,10 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
     func windowWillClose(_ n: Notification) { if (n.object as? NSWindow) === welcomeWindow { model.i.d.done = true } }
 }
 func settingsTest() -> [(String, Bool)] {
+    let fm = FileManager.default, dir = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString), f = dir.appendingPathComponent("Settings.json"); try? fm.createDirectory(at: dir, withIntermediateDirectories: true); defer { try? fm.removeItem(at: dir) }
+    try? Data(#"{"ai":"openai","bots":["#.utf8).write(to: f); let broken = AppSettings.load(f), kept = (try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []
+    let safe = broken == SettingsData() && kept.count == 1 && kept[0].lastPathComponent.contains("unreadable") && (try? String(contentsOf: kept[0], encoding: .utf8))?.contains("openai") == true
     let i = AppSettings.read(Data(#"{"ai":"openai","profiles":[{"id":"a","name":"A","short":"","icon":"x","route":""}],"unknown":1}"#.utf8))
-    return [("settings: older file stays readable", i?.ai == "openai" && i?.direct?.id == "a" && i?.publicIP == false), ("settings: bots of an older version are kept", AppSettings.read(Data(#"{"bots":[{"id":"b","name":"B","icon":"x","task":"t","start":"","allowed":["notes"]}]}"#.utf8))?.bots.first?.allowed == ["notes"]), ("settings: broken file does not crash", AppSettings.read(Data("{".utf8)) == nil),
+    return [("settings: unreadable file is kept, not overwritten", safe), ("settings: older file stays readable", i?.ai == "openai" && i?.direct?.id == "a" && i?.publicIP == false), ("settings: bots of an older version are kept", AppSettings.read(Data(#"{"bots":[{"id":"b","name":"B","icon":"x","task":"t","start":"","allowed":["notes"]}]}"#.utf8))?.bots.first?.allowed == ["notes"]), ("settings: broken file does not crash", AppSettings.read(Data("{".utf8)) == nil),
             ("settings: missing parts inside a part", AppSettings.read(Data(#"{"backup":{"url":"http://x"}}"#.utf8))?.backup.folders.count == 2), ("settings: no secret in the file", !String(decoding: (try? JSONEncoder().encode(SettingsData())) ?? Data(), as: UTF8.self).lowercased().contains("secret"))]
 }
