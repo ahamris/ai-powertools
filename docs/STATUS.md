@@ -13,7 +13,7 @@ Last updated: 2026-12-23. Code baseline inspected: 0ad52d3a39faf09498c66459af619
 | Docling.rs document block | Planned | #6 |
 | SIP/recording/transcription | Planned | #7 |
 | Windows/Linux | Planned, not shipped | Cross-platform ADR needed |
-| Signed public beta installer | Not released/verified | #8 |
+| Public beta installer | 3.6 beta: DMG published as a pre-release, ad hoc signed, not notarised | #8 |
 | Website product updates | Planned | #11 |
 
 ## Sprint ledger
@@ -45,3 +45,10 @@ Status vocabulary: planned, implemented, experimental, verified, released, block
 - Upgrade on a copy of real data: written by the installed 3.5, opened by this build; contents identical, original folder unchanged by checksum. 3.5 can still read the updated files.
 - Not tested: reboot, an installed in-place update, power loss, Intel, a full disk. Restore has no button in the app yet. Sticky notes and memos are plain files and were not part of this slice.
 - Next: independent QA, then 02A (#3).
+
+## 3.6 beta download — #8 (pre-release, not accepted)
+
+- Contains sprint 01A and 01B. Version set to 3.6 (14).
+- Tests on macOS 27.2.1 arm64: engine 32/32, app self-test 114/114, also run from the DMG itself. Intel half under Rosetta: 113/114; text from images fails there. Apple's text recognition also fails under Rosetta in a separate minimal program, so a real Intel Mac has to show whether it works.
+- DMG checked: image and signature valid, both chips, minimum macOS 14.0, no home folder name or address in it.
+- Not tested: first start on another Mac, a real Intel Mac, macOS 14 to 26, and everything listed as untested under 01B.

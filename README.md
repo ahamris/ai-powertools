@@ -41,7 +41,11 @@ You can share a result as a GitHub issue; the app fills it in, you send it. Othe
 
 ## Install
 
-You need the Xcode Command Line Tools, Python 3 and Rust 1.99 or later with both macOS targets:
+**Download the beta:** get the DMG from [Releases](https://github.com/ahamris/ai-powertools/releases), drag the app to Applications and open it. It is a test version that Apple has not notarised. macOS blocks it the first time: go to System Settings > Privacy & Security, scroll down and click **Open Anyway**.
+
+**Found a problem?** [Open an issue](https://github.com/ahamris/ai-powertools/issues/new) with your macOS version, your Mac model and what you did. Leave out personal data. Want to help build? See [CONTRIBUTING.md](CONTRIBUTING.md).
+
+**Build it yourself:** you need the Xcode Command Line Tools, Python 3 and Rust 1.99 or later with both macOS targets:
 
 ```bash
 rustup target add aarch64-apple-darwin x86_64-apple-darwin

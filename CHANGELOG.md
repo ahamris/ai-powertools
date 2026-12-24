@@ -6,6 +6,10 @@
 - Establish short sprint checkpoints, evidence-based QA and explicit planned versus verified capabilities.
 - Plan actual chat-to-artifact workflows, modular block runtime, document conversion and SIP/transcription. No runtime changes in this documentation sprint.
 
+## 3.6 beta — 2026-12-24 (macOS 14 or later)
+
+First ready-made download. A test version: not notarised by Apple, so macOS asks you to allow it once. Known limitations are in the release notes.
+
 ### Storage (#2)
 
 - An update that changes the conversations or memory database first checks it and puts a complete copy aside, then changes everything or nothing.
