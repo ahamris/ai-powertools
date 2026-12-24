@@ -24,3 +24,13 @@ Last updated: 2026-12-23. Code baseline inspected: 0ad52d3a39faf09498c66459af619
 Status vocabulary: planned, implemented, experimental, verified, released, blocked. Implementation is not synonymous with verification or release.
 
 - Sprint 00 refinement: owner-approved tagline “Where human and AI work as one.”; stable Mac beta first, independently usable thin blocks afterwards. Full workspace/catalog/runtime are evolutionary and not preconditions. No application changes or new test evidence.
+
+## Sprint 01A — #2 (candidate; not accepted)
+
+- Baseline: `2c781926af7b94b430a782bb98c9e0405364973b` (merged Sprint 00 PR #12).
+- Observed paths: settings `~/Library/Application Support/AI PowerTools/Settings.json`, engine DB `~/Library/Application Support/AI PowerTools/Assistant/conversations.sqlite` and memory in the same engine directory; notes/memos default to `~/Documents/AI PowerTools` or configured folder, with AIPT_* overrides. Notes folder change intentionally requires restart. No user data accessed and no storage paths changed.
+- Code finding: Db::open silently ignored chmod failures and created the SQLite file before applying private mode. Path errors were not actionable. Fix: path-aware errors, fail rather than ignore protection errors, create DB with mode 0600 without truncating, reject non-regular file/symlink DB targets before chmod. Existing regular databases preserved. Actual Mac TCC prompts not reproduced; signing belongs to #3. Settings save/read and migration/backup remain for later slices.
+- Commits: tests `d2c0a414`, fix `c1cba30e`, non-file guard `840c2b1a`, guard test `071ea37a`, CI `69563240`.
+- Local Linux Python 3.12 isolated fixture: 3/3 PASS — POSIX path collision, permission denied, SQLite schema/query persist-reopen + integrity_check + private modes. This exercises fixture/SQL only, **not Rust engine**. No real user data touched.
+- Added three Rust tests (`storage_` filter) and macOS Actions workflow for targeted plus full locked engine test suite. Local Rust/Swift toolchain absent; Rust and native app tests not run locally. CI result pending/blocked until an actual workflow result is obtained. No claim of Mac restart/upgrade or user permission fix.
+- Next: verify CI, independently review exact candidate, then 01B migration/backup or obtain actual Mac reproduction of reported problem.
