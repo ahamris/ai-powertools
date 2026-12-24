@@ -34,3 +34,14 @@ Status vocabulary: planned, implemented, experimental, verified, released, block
 - Local Linux Python 3.12 isolated fixture: 3/3 PASS — POSIX path collision, permission denied, SQLite schema/query persist-reopen + integrity_check + private modes. This exercises fixture/SQL only, **not Rust engine**. No real user data touched.
 - Added three Rust tests (`storage_` filter) and macOS Actions workflow for targeted plus full locked engine test suite. Local Rust/Swift toolchain absent; Rust and native app tests not run locally. CI result pending/blocked until an actual workflow result is obtained. No claim of Mac restart/upgrade or user permission fix.
 - Next: verify CI, independently review exact candidate, then 01B migration/backup or obtain actual Mac reproduction of reported problem.
+
+- Mac evidence for 01A, 2026-12-24: PR #13 at `4ddd8c193c43ffb3caccb0feb82857cca85a992e` on macOS 27.2.1 arm64, rustc 1.100.1: `storage_` 3/3, full engine suite 20/20. The PR's Actions workflow is not taken over: Actions is off by owner policy, tests run on a Mac before a push.
+
+## Sprint 01B — #2 (candidate; not accepted)
+
+- Baseline: main with 3.5 plus PR #13. Branch `fix/sprint-01b-storage-migration`.
+- Done: one versioned, transactional open for both databases (`engine/src/storage.rs`), a checked copy before a layout change, refusal of newer or damaged data, `--restore`, unreadable settings kept aside. Layout of the data itself is unchanged.
+- Tests on macOS 27.2.1 arm64: engine 32/32 (three runs), app self-test without failures. Covered: upgrade, failed upgrade, 8 writers at once, killed five times while writing, newer and damaged files, restore.
+- Upgrade on a copy of real data: written by the installed 3.5, opened by this build; contents identical, original folder unchanged by checksum. 3.5 can still read the updated files.
+- Not tested: reboot, an installed in-place update, power loss, Intel, a full disk. Restore has no button in the app yet. Sticky notes and memos are plain files and were not part of this slice.
+- Next: independent QA, then 02A (#3).
