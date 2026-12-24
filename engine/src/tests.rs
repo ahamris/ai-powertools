@@ -473,3 +473,76 @@ fn storage_does_not_change_permissions_of_non_database_directory() {
     assert_eq!(std::fs::metadata(&wrong).unwrap().permissions().mode() & 0o777, 0o755);
     std::fs::remove_dir_all(p).unwrap();
 }
+
+// Sprint 01B: an update keeps existing data.
+const OLD: &str = "CREATE TABLE conversation(id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, modified INTEGER NOT NULL);
+ CREATE TABLE message(id INTEGER PRIMARY KEY, conversation INTEGER NOT NULL REFERENCES conversation(id) ON DELETE CASCADE, role TEXT NOT NULL, text TEXT NOT NULL, json TEXT NOT NULL);
+ CREATE INDEX message_conversation ON message(conversation);
+ INSERT INTO conversation VALUES(7,'Old talk',1); INSERT INTO message VALUES(1,7,'user','hello','{\"role\":\"user\",\"content\":\"hello\"}');";
+/// A data folder as 3.5 left it.
+fn old_data() -> PathBuf {
+    let map = tmp().join("map"); std::fs::create_dir_all(&map).unwrap();
+    rusqlite::Connection::open(map.join("conversations.sqlite")).unwrap().execute_batch(OLD).unwrap(); map
+}
+fn number(p: &std::path::Path) -> i64 { rusqlite::Connection::open(p).unwrap().query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap() }
+fn copies(map: &std::path::Path) -> Vec<PathBuf> { std::fs::read_dir(storage::backups(map)).map(|d| d.flatten().map(|f| f.path()).collect()).unwrap_or_default() }
+
+#[test] fn storage_update_keeps_data_and_makes_one_private_copy() {
+    let map = old_data();
+    for _ in 0..2 { assert_eq!(db::Db::open(&map).unwrap().messages(7).unwrap()[0]["content"], "hello"); }
+    assert_eq!(number(&map.join("conversations.sqlite")), 1);
+    let k = copies(&map); assert_eq!(k.len(), 1, "{k:?}"); assert_eq!(number(&k[0]), 0);
+    assert_eq!(std::fs::metadata(&k[0]).unwrap().permissions().mode() & 0o777, 0o600);
+    // A new installation has nothing to copy.
+    let new = tmp().join("map"); db::Db::open(&new).unwrap(); memory::Memory::open(&new).unwrap(); assert!(copies(&new).is_empty());
+}
+#[test] fn storage_failed_update_changes_nothing() {
+    static BAD: storage::Store = storage::Store { file: "conversations.sqlite", steps: &["ALTER TABLE message ADD COLUMN extra TEXT;", "DELETE FROM message; INSERT INTO nowhere VALUES(1);"] };
+    let map = old_data(); let e = storage::open(&map, &BAD).unwrap_err(); assert!(e.contains("nothing was changed"), "{e}");
+    assert_eq!(number(&map.join("conversations.sqlite")), 0);
+    let c = rusqlite::Connection::open(map.join("conversations.sqlite")).unwrap(); assert!(c.prepare("SELECT extra FROM message").is_err()); drop(c);
+    assert_eq!(db::Db::open(&map).unwrap().messages(7).unwrap().len(), 1);
+}
+#[test] fn storage_refuses_newer_and_damaged_data_untouched() {
+    let map = old_data(); let f = map.join("conversations.sqlite");
+    rusqlite::Connection::open(&f).unwrap().execute_batch("PRAGMA user_version=99").unwrap();
+    let before = std::fs::read(&f).unwrap(); assert!(db::Db::open(&map).err().unwrap().contains("newer version")); assert_eq!(std::fs::read(&f).unwrap(), before);
+    std::fs::write(&f, "this is not a database, but it is somebody's file".repeat(40)).unwrap();
+    let before = std::fs::read(&f).unwrap(); assert!(db::Db::open(&map).err().unwrap().contains("damaged")); assert_eq!(std::fs::read(&f).unwrap(), before);
+}
+#[test] fn storage_restores_the_newest_healthy_copy() {
+    let map = old_data(); let f = map.join("conversations.sqlite"); db::Db::open(&map).unwrap();
+    std::fs::write(storage::backups(&map).join("conversations-v0-9999999999-1-1.sqlite"), "broken copy").unwrap();
+    std::fs::write(&f, "broken".repeat(500)).unwrap(); std::fs::write(map.join("conversations.sqlite-journal"), "leftover").unwrap();
+    let (from, aside) = storage::restore(&map, &db::STORE).unwrap(); assert!(!from.to_string_lossy().contains("9999999999"));
+    assert!(std::fs::read(aside.unwrap()).unwrap().starts_with(b"broken") && !map.join("conversations.sqlite-journal").exists());
+    assert_eq!(std::fs::metadata(&f).unwrap().permissions().mode() & 0o777, 0o600);
+    assert_eq!(db::Db::open(&map).unwrap().messages(7).unwrap()[0]["content"], "hello");
+    assert!(storage::restore(&map, &memory::STORE).is_err());
+}
+#[test] fn storage_many_at_once() {
+    let map = old_data();
+    let l: Vec<_> = (0..8).map(|i| { let map = map.clone(); std::thread::spawn(move || {
+        let d = db::Db::open(&map).unwrap();
+        for n in 0..25 { d.save(7, &json!({"role":"user","content":format!("{i}-{n}")})).unwrap(); d.messages(7).unwrap(); }
+    }) }).collect();
+    for t in l { t.join().unwrap(); }
+    assert_eq!(db::Db::open(&map).unwrap().messages(7).unwrap().len(), 201); assert_eq!(number(&map.join("conversations.sqlite")), 1);
+}
+/// Not a test by itself: the program that the next test kills while it writes.
+#[test] #[ignore] fn storage_writer_that_gets_killed() {
+    let Ok(map) = std::env::var("AIPT_KILL_TEST") else { return };
+    let d = db::Db::open(std::path::Path::new(&map)).unwrap(); let long = "x".repeat(20_000);
+    loop { d.save(7, &json!({"role":"user","content":long})).unwrap(); }
+}
+#[test] fn storage_survives_being_killed_while_writing() {
+    let map = old_data(); let mut before = 1;
+    for round in 0..5 {
+        let mut k = std::process::Command::new(std::env::current_exe().unwrap()).args(["--ignored", "--exact", "tests::storage_writer_that_gets_killed"]).env("AIPT_KILL_TEST", &map).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn().unwrap();
+        let t = std::time::Instant::now();
+        loop { std::thread::sleep(Duration::from_millis(20 + round * 7)); if db::Db::open(&map).unwrap().messages(7).unwrap().len() > before + 3 { break } assert!(t.elapsed().as_secs() < 20); }
+        k.kill().unwrap(); k.wait().unwrap();
+        let n = db::Db::open(&map).unwrap().messages(7).unwrap().len(); assert!(n > before); before = n;
+        let ok: String = rusqlite::Connection::open(map.join("conversations.sqlite")).unwrap().query_row("PRAGMA integrity_check", [], |r| r.get(0)).unwrap(); assert_eq!(ok, "ok");
+    }
+}
